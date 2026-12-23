@@ -87,7 +87,7 @@ describe('resolveConfig', () => {
     expect(resolveConfig({ apiKey: 'sk-param' }).apiKey).toBe('sk-param')
   })
 
-  it('sends no key to the free tier of either site', async () => {
+  it('sends no key to the OXR Free API of either site', async () => {
     vi.stubEnv('SOMARK_API_KEY', 'sk-official')
     for (const url of ['https://free-oxr.somark.cn/api/v1', 'https://free-oxr.somark.ai/api/v1/']) {
       const { resolveConfig } = await load(`base_url = "${url}"\napi_key = "sk-file"\n`)

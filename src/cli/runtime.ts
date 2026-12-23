@@ -42,7 +42,7 @@ export function configuredApiKey(sessions: SessionManager): ApiKey | undefined {
 
 /**
  * The two official credentials on this machine, and the one a request uses. Only the auto tier uses them:
- * the free tier takes none, a private deployment only its own key.
+ * the OXR Free API takes none, a private deployment only its own key.
  */
 export async function gatherCredentials(
   opts: GlobalOptions = {},
@@ -82,7 +82,7 @@ export async function makeClient(cmd: Command): Promise<SoMark> {
   const credentials = await gatherCredentials(opts, sessions)
   const { session } = credentials
   if (opts.baseUrl && credentials.use !== 'session') {
-    // This address is not the official tier's (a private deployment, the free tier): the login does not go there either.
+    // This address is not the official tier's (a private deployment, the OXR Free API): the login does not go there either.
     const saved = await sessions.load()
     if (saved && !sessionAccepts(opts.baseUrl, saved)) console.error(sessionBlockedNotice(saved, `--base-url ${opts.baseUrl}`))
   }

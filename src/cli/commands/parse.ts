@@ -33,6 +33,8 @@ export function registerParseCommand(program: Command): void {
     .option('--no-table-image', 'Disable table images')
     .option('--no-image-understanding', 'Disable image understanding')
     .option('--keep-header-footer', 'Keep headers and footers')
+    .option('--page-rotate', 'Turn sideways or upside-down pages upright before parsing')
+    .option('--word-tracing', 'Return character-level coordinates (chars) in the JSON output')
     .option('--async', 'Submit async task only')
     .option('--task-id <id>', 'Query/wait for existing task')
     .option('--wait', 'Wait for async task (use with --task-id)')
@@ -41,11 +43,18 @@ export function registerParseCommand(program: Command): void {
       'somark parse document.pdf --formats md,json --out parsed/',
       'somark parse a.pdf b.pdf --out parsed/',
       'somark parse --file-list files.txt --out parsed/',
+      'somark parse document.pdf --word-tracing',
       'somark parse document.pdf --async',
       'somark parse --task-id TASK_ID --wait',
     ))
     .action(async (filesArg: string[] | undefined, opts: Record<string, unknown>, cmd: Command) => {
-      const formats = normalizeSaveFormats(opts.formats as string)
+      let formats = normalizeSaveFormats(opts.formats as string)
+      if (opts.wordTracing && !formats.includes('json')) {
+        // `chars` only exists in JSON. With the default format and a single output, JSON replaces Markdown.
+        const out = opts.out as string | undefined
+        const jsonOnly = cmd.getOptionValueSource('formats') === 'default' && (!out || out.toLowerCase().endsWith('.json'))
+        formats = jsonOnly ? ['json'] : [...formats, 'json']
+      }
       const extractConfig = {
         enableTitleLevelRecognition: !!opts.titleLevels,
         enableTextCrossPage: !!opts.crossPageText,
@@ -54,6 +63,8 @@ export function registerParseCommand(program: Command): void {
         enableTableImage: opts.tableImage !== false,
         enableImageUnderstanding: opts.imageUnderstanding !== false,
         keepHeaderFooter: !!opts.keepHeaderFooter,
+        enableWordTracing: !!opts.wordTracing,
+        enablePageRotate: opts.pageRotate ? true : undefined,
       }
       const elementFormats = {
         image: opts.imageFmt as string | undefined,

@@ -35,13 +35,13 @@ export function registerLoginCommand(program: Command): void {
     .command('login')
     .description('Save SoMark credentials. Official login opens the browser and stores a project session')
     .option('--url <url>', 'Private base URL, or an official site URL to authorize there')
-    .option('--region <site>', "Official site: cn or ai. Defaults to the site matching this machine's language")
+    .option('--region <site>', "Official site: cn (somark.cn, mainland China) or global (somark.ai, outside mainland China). Defaults to this machine's language")
     .option('--no-open', "Don't open the authorization page")
     .option('--device-label <name>', "Name shown in the authorization list. Defaults to this machine's name")
     .addHelpText('after', examples(
       'somark login',
       'somark login --region cn',
-      'somark login --region ai',
+      'somark login --region global',
       'somark login --api-key sk-...',
       'somark login --device-label "MacBook Pro"',
       'somark login --url https://private.example/api/v1',
@@ -64,7 +64,7 @@ export function registerLoginCommand(program: Command): void {
     })
 }
 
-/** --url: the free tier's address switches to it, an official one logs in there, any other is a private deployment. */
+/** --url: the OXR Free API's address switches to it, an official one logs in there, any other is a private deployment. */
 async function loginToUrl(url: string, apiKey: string | undefined, opts: LoginOptions): Promise<void> {
   let target = url.trim()
   if (!target.startsWith('http://') && !target.startsWith('https://')) {
@@ -82,7 +82,7 @@ async function loginToUrl(url: string, apiKey: string | undefined, opts: LoginOp
     return
   }
   if (kind === 'official') {
-    const site: Site = isGlobalHost(target) ? 'ai' : 'cn'
+    const site: Site = isGlobalHost(target) ? 'global' : 'cn'
     await resetIfSwitching(site)
     if (apiKey !== undefined) await importApiKey(apiKey, target)
     else await browserLogin(site, opts)
@@ -92,7 +92,7 @@ async function loginToUrl(url: string, apiKey: string | undefined, opts: LoginOp
   const key = await readSecret(apiKey)
   await resetSavedAuth()
   writePair(target, key || undefined)
-  const note = key ? 'URL + API key' : 'URL only（已清除 API key）'
+  const note = key ? tr('地址和 API Key', 'URL + API key') : tr('仅地址，原 API Key 已清除', 'URL only, previous API key cleared')
   console.log(chalk.green(`✓ Private deployment saved (${note}) → ${CONFIG_FILE}`))
   console.log('active_mode=private')
   warnEnvBaseUrl()
@@ -106,12 +106,12 @@ async function resetSavedAuth(): Promise<void> {
   const names = heldEnvNames()
   if (names.length === 0) return
   console.log(tr(
-    `这些环境变量里原来的值已停用，修改或删除后才会重新生效：${names.join(', ')}`,
+    `已忽略以下环境变量的原值：${names.join(', ')}。如需继续使用，请更新其值。`,
     `The previous values of these environment variables are now ignored. Change or unset them to use them again: ${names.join(', ')}`,
   ))
 }
 
-/** A switch onto another official site, or off the free tier / a private deployment, starts from an empty login. */
+/** A switch onto another official site, or off the OXR Free API / a private deployment, starts from an empty login. */
 async function resetIfSwitching(targetSite: Site): Promise<void> {
   let mode = 'api'
   try {
@@ -131,7 +131,7 @@ function warnEnvBaseUrl(): void {
   if (!envUrl) return
   console.log(
     tr(
-      `环境变量 SOMARK_BASE_URL（${envUrl}）优先于配置文件，去掉它后上面的设置才会生效`,
+      `环境变量 SOMARK_BASE_URL（${envUrl}）优先于配置文件。如需使用以上设置，请清除该环境变量。`,
       `SOMARK_BASE_URL (${envUrl}) is set in the environment and takes precedence over the config file.`,
     ),
   )
@@ -186,17 +186,17 @@ function firstLine(input: NodeJS.ReadableStream): Promise<string> {
 function resolveSite(region: string | undefined): Site {
   if (region?.trim()) {
     const site = normalizeSite(region)
-    if (!site) throw new Error('Invalid region. Use --region cn or --region ai')
+    if (!site) throw new Error('Invalid region. Use --region cn or --region global')
     return site
   }
   const site = defaultSite()
   if (!process.env.SOMARK_AUTH_ORIGIN) {
-    const other: Site = site === 'cn' ? 'ai' : 'cn'
-    const zh = { cn: '国内站', ai: '国外站' }
-    const en = { cn: 'China site', ai: 'global site' }
+    const other: Site = site === 'cn' ? 'global' : 'cn'
+    const zh = { cn: '国内站', global: '海外站' }
+    const en = { cn: 'China site', global: 'global site' }
     console.log(
       tr(
-        `按本机语言选择${zh[site]}（${SITE_ORIGINS[site]}）。\n要使用${zh[other]}（${SITE_ORIGINS[other]}），请运行：somark login --region ${other}`,
+        `已根据系统语言选择${zh[site]}（${SITE_ORIGINS[site]}）。\n如需使用${zh[other]}（${SITE_ORIGINS[other]}），请运行：somark login --region ${other}`,
         `Using the ${en[site]} (${SITE_ORIGINS[site]}), chosen from this machine's language.\n` +
           `To use the ${en[other]} (${SITE_ORIGINS[other]}) instead, run: somark login --region ${other}`,
       ),
@@ -266,7 +266,7 @@ async function browserLogin(region: Site, opts: LoginOptions): Promise<void> {
   if (!previousRevoked) {
     console.log(
       tr(
-        '上一条应用授权未能在服务端撤销，请到工作台撤销',
+        '无法确认原应用授权是否已撤销。请在工作台检查并撤销原授权',
         'The previous application authorization could not be revoked on the server. Revoke it in the workbench.',
       ),
     )

@@ -14,7 +14,7 @@ export interface SeenKey {
 }
 
 export interface State {
-  /** client_id -> site */
+  /** client_id -> site, as sites.ts writes it (storedSite) */
   sessions?: Record<string, string>
   /** source (env, file) -> first time this key value was seen there */
   seenKeys?: Record<string, SeenKey>

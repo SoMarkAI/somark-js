@@ -18,7 +18,7 @@ npm install somark-js
 
 ```bash
 somark login                    # 在浏览器里授权
-somark login --region ai        # 指定站点：cn 或 ai
+somark login --region global    # 指定站点：cn（国内站 somark.cn）或 global（海外站 somark.ai）
 somark login --api-key sk-...   # 改为导入已有的 API Key
 somark auth status
 somark logout
@@ -27,6 +27,22 @@ somark logout
 `login` 会打开浏览器。你确认项目后，CLI 把这次会话存进系统凭据库（Windows 凭据管理器、macOS 钥匙串、Linux Secret Service），不写入任何文件。会话和 API Key 同时存在时，用配置时间更晚的那一种。`SOMARK_LANG=zh|en` 可指定语言，默认站点也随之决定。
 
 会话只属于 CLI。在代码里请传 Key：`new SoMark({ apiKey })`。
+
+## 可选解析功能
+
+两个功能默认都关闭，大多数文档不需要打开。
+
+| 参数 | 什么时候打开 | 打开后的变化 |
+| --- | --- | --- |
+| `--page-rotate` | 扫描件或拍照的页面横着、倒着，或者解析出来文字错乱、顺序不对 | 解析前先把页面转正，返回的坐标仍以原页面为准 |
+| `--word-tracing` | 需要逐字定位，例如在原文上高亮某个词、点击跳转到原文位置 | JSON 的文本块多出 `chars`，JSON 会增大数倍 |
+
+```bash
+somark parse scan.pdf --page-rotate
+somark parse report.pdf --word-tracing --formats json --out report.json
+```
+
+`chars` 的每一项是 `[start, end, x1, y1, x2, y2]`：`content.slice(start, end)` 就是对应的文字，后四个数是以 `page_size` 像素为单位的框。没有 `chars` 的块表示没有逐字坐标，请改用块的 `bbox`。`--word-tracing` 总会请求 JSON。在代码里通过 `extractConfig` 的 `enablePageRotate` 和 `enableWordTracing` 开启。私有化部署需要自身支持这两个功能。
 
 ## 文档
 
