@@ -1,8 +1,8 @@
 import { defineConfig } from 'tsup'
 
 /**
- * `npm run build:dev` (tsup --env.DEV_BUILD 1) sets __DEV_BUILD__ in the CLI, so that `somark --doubao` also
- * honours SOMARK_AUTH_ORIGIN for a test deployment. A release build leaves it false. Never publish a development build.
+ * `npm run build:dev` (tsup --env.DEV_BUILD 1) sets __DEV_BUILD__ in the CLI, so that `somark --doubao` and
+ * `somark --workbuddy` also honour SOMARK_AUTH_ORIGIN for a test deployment. A release build leaves it false. Never publish a development build.
  */
 export default defineConfig(options => [
   // SDK library entry — no shebang banner
@@ -27,6 +27,7 @@ export default defineConfig(options => [
     outExtension: () => ({ js: '.mjs' }),
     // One file, as before: the CLI's lazy imports stay inside it.
     splitting: false,
-    define: { __DEV_BUILD__: JSON.stringify(options.env?.DEV_BUILD === '1') },
+    // tsup hands over the 1 of --env.DEV_BUILD 1 as a number.
+    define: { __DEV_BUILD__: JSON.stringify(String(options.env?.DEV_BUILD) === '1') },
   },
 ])

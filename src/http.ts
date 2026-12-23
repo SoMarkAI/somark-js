@@ -26,7 +26,7 @@ export interface HttpClientOptions {
   requestBlocked?: string
   activeMode?: string
   /**
-   * The Doubao mode: the caller chose the address and whether the session goes along. No API key is ever
+   * A connector mode: the caller chose the address and whether the session goes along. No API key is ever
    * sent, nothing from the general config applies, and error hints never mention a key.
    */
   keyless?: boolean
@@ -73,7 +73,7 @@ export class HttpClient {
     this.activeMode = opts.activeMode
   }
 
-  /** The Doubao mode's client: never an API key, and the caller has already checked the login. */
+  /** A connector mode's client: never an API key, and the caller has already checked the login. */
   isKeyless(): boolean {
     return this.keyless
   }

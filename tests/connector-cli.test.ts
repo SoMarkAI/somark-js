@@ -23,19 +23,43 @@ vi.mock('@napi-rs/keyring', () => {
   return { default: { Entry }, Entry }
 })
 
-/** The status regex of the plugin's cli.json, as Doubao applies it to stdout. */
+/** Written out here, not read from src/connector/host.ts: these names are fixed by the backend and the platforms. */
+const PLATFORMS = [
+  {
+    mode: 'doubao',
+    command: 'somark --doubao',
+    clientId: 'somark-doubao-cli',
+    service: 'somark-doubao',
+    title: 'SoMark Doctor (Doubao)',
+    reconnect: '请在豆包中重新连接 SoMark，或运行 somark --doubao login',
+    useFlag: '如果是在豆包中使用，请在命令前加上 --doubao，例如：somark --doubao parse',
+  },
+  {
+    mode: 'workbuddy',
+    command: 'somark --workbuddy',
+    clientId: 'somark-workbuddy-cli',
+    service: 'somark-workbuddy',
+    title: 'SoMark Doctor (WorkBuddy)',
+    reconnect: '请在 WorkBuddy 中重新连接 SoMark，或运行 somark --workbuddy login',
+    useFlag: '如果是在 WorkBuddy 中使用，请在命令前加上 --workbuddy，例如：somark --workbuddy parse',
+  },
+]
+
+/** The status regex of the Doubao plugin's cli.json, as Doubao applies it to stdout. */
 const STATUS_MATCH = /"authorized"\s*:\s*true/
-const CLIENT_ID = 'somark-doubao-cli'
-const ENTRY = `somark-doubao/cn:${CLIENT_ID}`
-const PENDING = `somark-doubao/pending:${CLIENT_ID}`
+/** WorkBuddy's statusMatchJson: stdout must be one JSON object whose top-level values, as strings, equal these. */
+const statusMatchJson = (stdout: string, expected: Record<string, string>): boolean => {
+  const status = JSON.parse(stdout)
+  return Object.entries(expected).every(([key, value]) => String(status[key]) === value)
+}
 /** The general CLI's login, in its own credential-store service. */
 const GENERAL_ENTRY = 'somark-js/cn:somark-cli-js'
 const now = (): number => Date.now() / 1000
 
-function session(changes: Partial<Session> = {}): Session {
+function savedSession(clientId: string, changes: Partial<Session> = {}): Session {
   return {
     site: 'cn',
-    clientId: CLIENT_ID,
+    clientId,
     sessionId: 7,
     accountLabel: '账号',
     projectId: 'prj_1',
@@ -60,7 +84,11 @@ class Exit extends Error {
   }
 }
 
-describe('somark --doubao', () => {
+describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, service, title, reconnect, useFlag }) => {
+  const ENTRY = `${service}/cn:${CLIENT_ID}`
+  const PENDING = `${service}/pending:${CLIENT_ID}`
+  const other = PLATFORMS.find(platform => platform.mode !== mode)!
+  const session = (changes: Partial<Session> = {}): Session => savedSession(CLIENT_ID, changes)
   let out: string[]
   let err: string[]
   let stdout: string[]
@@ -70,10 +98,10 @@ describe('somark --doubao', () => {
   beforeEach(async () => {
     vi.resetModules()
     const os = await vi.importActual<typeof import('os')>('os')
-    mocks.home = fs.mkdtempSync(path.join(os.tmpdir(), 'somark-doubao-'))
+    mocks.home = fs.mkdtempSync(path.join(os.tmpdir(), 'somark-connector-'))
     mocks.entries.clear()
     mocks.open.mockReset()
-    // Stubbed, so that what the Doubao mode removes from the environment comes back after each test.
+    // Stubbed, so that what the mode removes from the environment comes back after each test.
     for (const name of ['SOMARK_AUTH_ORIGIN', 'SOMARK_DEVICE_LABEL', 'SOMARK_API_KEY', 'SOMARK_BASE_URL', 'SOMARK_CLIENT_ID']) {
       vi.stubEnv(name, '')
     }
@@ -84,6 +112,7 @@ describe('somark --doubao', () => {
     requests = []
     vi.spyOn(console, 'log').mockImplementation(line => void out.push(String(line)))
     vi.spyOn(console, 'error').mockImplementation(line => void err.push(String(line)))
+    vi.spyOn(process, 'emitWarning').mockImplementation(warning => void err.push(String(warning)))
     vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
       stdout.push(String(chunk))
       return true
@@ -111,27 +140,29 @@ describe('somark --doubao', () => {
     process.exitCode = undefined
   })
 
-  /** `somark --doubao <args>`, through the same entry the installed CLI uses. */
-  async function run(...args: string[]): Promise<void> {
-    const { runDoubao } = await import('../src/doubao/entry')
-    await runDoubao(args)
+  /** `somark --<mode> <args>`, through the same entry the installed CLI uses. */
+  async function runAs(platform: string, ...args: string[]): Promise<void> {
+    const { connectorArgs, runConnector } = await import('../src/connector/entry')
+    const { host, rest } = connectorArgs([`--${platform}`, ...args])
+    await runConnector(host!, rest)
   }
+  const run = (...args: string[]): Promise<void> => runAs(mode, ...args)
   /** The general `somark <args>`. */
   async function runGeneral(...args: string[]): Promise<void> {
     const { buildSomarkProgram } = await import('../src/cli/program')
     await buildSomarkProgram().exitOverride().parseAsync(['node', 'somark', ...args])
   }
 
-  const dir = (): string => path.join(mocks.home, '.somark-doubao')
+  const dir = (): string => path.join(mocks.home, `.${service}`)
   const generalDir = (): string => path.join(mocks.home, '.somark')
-  const stateFile = (): string => path.join(dir(), 'somark-doubao.json')
+  const stateFile = (): string => path.join(dir(), `${service}.json`)
   const config = (): Record<string, unknown> =>
     fs.existsSync(stateFile()) ? JSON.parse(fs.readFileSync(stateFile(), 'utf-8')) : {}
   const writeConfig = (changes: Record<string, unknown>): void => {
     fs.mkdirSync(dir(), { recursive: true })
     fs.writeFileSync(stateFile(), JSON.stringify({ ...config(), ...changes }))
   }
-  /** As after `somark --doubao login`: the session in the credential store, its site in the state file. */
+  /** As after `somark --<mode> login`: the session in the credential store, its site in the state file. */
   const signIn = (value = session(), tier = 'api'): void => {
     mocks.entries.set(ENTRY, dumpSession(value))
     writeConfig({ sessions: { [CLIENT_ID]: value.site }, tier })
@@ -182,17 +213,19 @@ describe('somark --doubao', () => {
   })
 
   describe('login and status', () => {
-    it('reports not authorized, as JSON Doubao can match, with exit code 0', async () => {
+    it('reports not authorized, as JSON the platform can match, with exit code 0', async () => {
       await run('status', '--json')
-      expect(lastJson()).toMatchObject({ mode: 'doubao', authorized: false, tier: 'api', site: null })
-      expect(out[out.length - 1]).not.toMatch(STATUS_MATCH)
+      expect(lastJson()).toMatchObject({ mode, authorized: false, tier: 'api', site: null })
+      expect(out).toHaveLength(1)
+      expect(out[0]).not.toMatch(STATUS_MATCH)
+      expect(statusMatchJson(out[0], { mode, authorized: 'true' })).toBe(false)
       expect(process.exitCode).toBeUndefined()
       expect(requests).toHaveLength(0)
       await run('auth', 'status', '--json')
-      expect(lastJson()).toMatchObject({ mode: 'doubao', authorized: false })
+      expect(lastJson()).toMatchObject({ mode, authorized: false })
     })
 
-    it('logs in as somark-doubao-cli and keeps tokens only in the credential store', async () => {
+    it('logs in with its own client id and keeps tokens only in the credential store', async () => {
       answerLogin()
       await run('login', '--device-label', '我的电脑')
       expect(requests[0].url).toBe('https://somark.cn/api/v2/integration_auth/requests')
@@ -216,6 +249,8 @@ describe('somark --doubao', () => {
 
       await run('status', '--json')
       expect(out[out.length - 1]).toMatch(STATUS_MATCH)
+      expect(statusMatchJson(out[out.length - 1], { mode, authorized: 'true' })).toBe(true)
+      expect(statusMatchJson(out[out.length - 1], { mode: other.mode, authorized: 'true' })).toBe(false)
       expect(lastJson()).toMatchObject({ authorized: true, tier: 'api', site: 'cn', project_id: 'prj_9', host: 'somark.cn', sends_login: true })
       expect(out[out.length - 1]).not.toContain('access-9')
     })
@@ -270,11 +305,12 @@ describe('somark --doubao', () => {
       expect(requests).toHaveLength(0)
 
       const commands = [[], ['login'], ['status'], ['logout'], ['auth'], ['auth', 'status'], ['auth', 'wait'], ['use'], ['parse'], ['usage'], ['doctor']]
-      for (const command of commands) {
+      for (const words of commands) {
         stdout = []
-        await expect(run(...command, '--help')).rejects.toThrow('exit 0')
+        await expect(run(...words, '--help')).rejects.toThrow('exit 0')
         const help = stdout.join('')
-        expect(help).toContain('somark --doubao')
+        expect(help).toContain(command)
+        expect(help).not.toContain(other.command)
         expect(help).not.toMatch(/api[ _-]?key|SOMARK_/i)
       }
       stdout = []
@@ -314,7 +350,7 @@ describe('somark --doubao', () => {
       signIn(session({ accessExpiresAt: 0 }))
       answer = () => json({ code: 401, message: '', data: { reason: 'session_revoked' } }, 401)
       await expect(run('usage')).rejects.toThrow('exit 2')
-      expect(err.join('\n')).toContain('请在豆包中重新连接 SoMark')
+      expect(err.join('\n')).toContain(reconnect)
       expect(mocks.entries.has(ENTRY)).toBe(false)
     })
   })
@@ -336,7 +372,7 @@ describe('somark --doubao', () => {
 
     it('uses the free tier of the login site', async () => {
       signIn(session({ site: 'ai', baseUrl: 'https://somark.ai/api/v1' }), 'oxr')
-      mocks.entries.set(`somark-doubao/ai:${CLIENT_ID}`, mocks.entries.get(ENTRY)!)
+      mocks.entries.set(`${service}/ai:${CLIENT_ID}`, mocks.entries.get(ENTRY)!)
       writeConfig({ sessions: { [CLIENT_ID]: 'ai' } })
       answer = parsed
       await run('parse', file('a.png', 'png'))
@@ -348,7 +384,7 @@ describe('somark --doubao', () => {
       await expect(run('parse', file('a.docx', 'x'))).rejects.toThrow('exit 1')
       expect(requests).toHaveLength(0)
       expect(config().tier).toBe('oxr')
-      expect(err.join('\n')).toContain('somark --doubao use api')
+      expect(err.join('\n')).toContain(`${command} use api`)
     })
 
     it('reports the official account for usage', async () => {
@@ -440,7 +476,7 @@ describe('somark --doubao', () => {
     })
 
     it('keeps the display language and drops everything else', async () => {
-      const { scrubEnvironment } = await import('../src/doubao/entry')
+      const { scrubEnvironment } = await import('../src/connector/entry')
       const env: NodeJS.ProcessEnv = {
         SOMARK_LANG: 'en',
         SOMARK_API_KEY: 'k',
@@ -472,7 +508,7 @@ describe('somark --doubao', () => {
       expect(sent(0)).toEqual({ url: 'https://somark.cn/api/v1/parse/sync', bearer: 'Bearer access-1', apiKey: null })
     })
 
-    it('a Doubao logout leaves the general login and config alone, and the other way round', async () => {
+    it('a logout leaves the general login and config alone, and the other way round', async () => {
       await runGeneral('config', 'set', 'api_key', 'sk-file')
       const generalConfig = fs.readFileSync(path.join(generalDir(), 'config.toml'), 'utf-8')
       mocks.entries.set(GENERAL_ENTRY, 'general-session')
@@ -490,32 +526,94 @@ describe('somark --doubao', () => {
       expect(config()).toMatchObject({ tier: 'api', sessions: { [CLIENT_ID]: 'cn' } })
     })
 
-    it('the general CLI does not see the Doubao login', async () => {
+    it('the general CLI does not see this login', async () => {
       signIn()
       await runGeneral('auth', 'status', '--output', 'json')
       expect(lastJson()).toMatchObject({ logged_in: false })
     })
 
-    it('a failed general command points to --doubao only when the Doubao mode is in use on this machine', async () => {
+    it('a failed general command points to the mode only when it is in use on this machine', async () => {
       await expect(runGeneral('parse', file())).rejects.toThrow('exit 2')
-      expect(err.join('\n')).not.toContain('--doubao')
+      expect(err.join('\n')).not.toContain(`--${mode}`)
 
       signIn()
       err = []
       await expect(runGeneral('parse', file())).rejects.toThrow('exit 2')
-      expect(err.join('\n')).toContain('somark --doubao parse')
+      expect(err.join('\n')).toContain(useFlag)
+      expect(err.join('\n')).not.toContain(`--${other.mode}`)
       expect(requests).toHaveLength(0)
     })
   })
 
-  describe('--doubao position', () => {
-    it('counts only as the first argument', async () => {
-      const { doubaoArgs } = await import('../src/doubao/entry')
-      expect(doubaoArgs(['--doubao', 'login'])).toEqual({ doubao: true, misplaced: false, rest: ['login'] })
-      expect(doubaoArgs(['login'])).toEqual({ doubao: false, misplaced: false, rest: ['login'] })
-      expect(doubaoArgs(['login', '--doubao'])).toMatchObject({ doubao: false, misplaced: true })
-      expect(doubaoArgs(['--timeout', '5', '--doubao', 'parse'])).toMatchObject({ doubao: false, misplaced: true })
-      expect(doubaoArgs(['--doubao=1', 'login'])).toMatchObject({ doubao: false, misplaced: false })
+  describe('kept apart from the other platform', () => {
+    const OTHER_ENTRY = `${other.service}/cn:${other.clientId}`
+    const otherState = (): string => path.join(mocks.home, `.${other.service}`, `${other.service}.json`)
+    const signInOther = (): void => {
+      mocks.entries.set(OTHER_ENTRY, dumpSession(savedSession(other.clientId, { accessToken: 'other-token' })))
+      fs.mkdirSync(path.dirname(otherState()), { recursive: true })
+      fs.writeFileSync(otherState(), JSON.stringify({ sessions: { [other.clientId]: 'cn' }, tier: 'oxr' }))
+    }
+
+    it("does not use the other platform's login or tier", async () => {
+      signInOther()
+      await run('status', '--json')
+      expect(lastJson()).toMatchObject({ mode, authorized: false, tier: 'api' })
+      await expect(run('parse', file())).rejects.toThrow('exit 2')
+      expect(requests).toHaveLength(0)
+
+      signIn()
+      answer = parsed
+      await run('parse', file())
+      expect(sent(0)).toEqual({ url: 'https://somark.cn/api/v1/parse/sync', bearer: 'Bearer access-1', apiKey: null })
     })
+
+    it("changes nothing of the other platform's when it logs in, switches tiers and logs out", async () => {
+      signInOther()
+      const entry = mocks.entries.get(OTHER_ENTRY)
+      const state = fs.readFileSync(otherState(), 'utf-8')
+
+      answerLogin()
+      await run('login', '--no-open')
+      await run('use', 'private', '--url', 'https://ocr.example.com/api/v1')
+      await run('logout')
+      expect(mocks.entries.has(ENTRY)).toBe(false)
+      expect(mocks.entries.get(OTHER_ENTRY)).toBe(entry)
+      expect(fs.readFileSync(otherState(), 'utf-8')).toBe(state)
+
+      await runAs(other.mode, 'status', '--json')
+      expect(lastJson()).toMatchObject({ mode: other.mode, authorized: true, tier: 'oxr' })
+    })
+
+    it('a failed general command names both platforms when both are in use', async () => {
+      signIn()
+      signInOther()
+      await expect(runGeneral('parse', file())).rejects.toThrow('exit 2')
+      expect(err.join('\n')).toContain(useFlag)
+      expect(err.join('\n')).toContain(other.useFlag)
+    })
+  })
+
+  it('doctor names the platform and how to log in', async () => {
+    await run('doctor')
+    expect(out.join('\n')).toContain(title)
+    expect([...out, ...err].join('\n')).toContain(`${command} login`)
+    expect(process.exitCode).toBe(1)
+  })
+})
+
+describe('the mode flag', () => {
+  it('counts only as the first argument, and only once', async () => {
+    const { connectorArgs } = await import('../src/connector/entry')
+    const { DOUBAO, WORKBUDDY } = await import('../src/connector/host')
+    expect(connectorArgs(['login'])).toEqual({ host: undefined, misplaced: undefined, rest: ['login'] })
+    for (const [host, flag] of [[DOUBAO, '--doubao'], [WORKBUDDY, '--workbuddy']] as const) {
+      expect(connectorArgs([flag, 'login'])).toEqual({ host, misplaced: undefined, rest: ['login'] })
+      expect(connectorArgs(['login', flag])).toMatchObject({ host: undefined, misplaced: host })
+      expect(connectorArgs(['--timeout', '5', flag, 'parse'])).toMatchObject({ host: undefined, misplaced: host })
+      expect(connectorArgs([`${flag}=1`, 'login'])).toMatchObject({ host: undefined, misplaced: undefined })
+      expect(connectorArgs([flag, flag, 'login'])).toMatchObject({ host, misplaced: host })
+    }
+    expect(connectorArgs(['--doubao', '--workbuddy', 'login'])).toMatchObject({ host: DOUBAO, misplaced: WORKBUDDY })
+    expect(connectorArgs(['--workbuddy', 'login', '--doubao'])).toMatchObject({ host: WORKBUDDY, misplaced: DOUBAO })
   })
 })

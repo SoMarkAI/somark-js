@@ -1,4 +1,4 @@
-/** Builds the client a Doubao-mode command uses: the login first, then the tier decides the address and the credential. */
+/** Builds the client a connector-mode command uses: the login first, then the tier decides the address and the credential. */
 import type { Command } from 'commander'
 import { AuthUnavailableError, SessionExpiredError, SessionStoreError } from '../auth/errors.js'
 import { text, tr } from '../auth/locale.js'
@@ -6,9 +6,9 @@ import type { SessionManager } from '../auth/session-manager.js'
 import type { Session } from '../auth/session.js'
 import type { CommandContext, Purpose } from '../cli/context.js'
 import { AuthenticationError, ConnectionError, InvalidParamError } from '../errors.js'
-import { COMMAND, doubaoSessions } from './app.js'
-import { DoubaoClient } from './client.js'
+import { ConnectorClient } from './client.js'
 import { NotLoggedInError } from './errors.js'
+import { hostSessions, type ConnectorHost } from './host.js'
 import { hostOf, readState, resolveDestination, tierLabel, TierConfigError, type Destination } from './tiers.js'
 
 export function timeoutOption(cmd: Command): number | undefined {
@@ -24,7 +24,7 @@ export function notLoggedIn(sessions: SessionManager): NotLoggedInError {
 }
 
 /** The saved login. Every tier needs it. */
-export async function requireSession(sessions: SessionManager = doubaoSessions()): Promise<Session> {
+export async function requireSession(sessions: SessionManager): Promise<Session> {
   const session = await sessions.load()
   if (!session) throw notLoggedIn(sessions)
   return session
@@ -34,10 +34,10 @@ export async function requireSession(sessions: SessionManager = doubaoSessions()
  * A client for the current tier. The session token goes only to the official API the login returned; the free
  * tier and a private deployment get no credential. One notice line goes to stderr: stdout carries the result.
  */
-export async function makeClient(cmd: Command, purpose: Purpose = 'parse'): Promise<DoubaoClient> {
-  const sessions = doubaoSessions()
+export async function makeClient(host: ConnectorHost, cmd: Command, purpose: Purpose): Promise<ConnectorClient> {
+  const sessions = hostSessions(host)
   const session = await requireSession(sessions)
-  let destination: Destination = resolveDestination(readState(sessions), session)
+  let destination: Destination = resolveDestination(host, readState(sessions), session)
   if (purpose === 'usage' && destination.tier === 'oxr') {
     destination = { tier: 'api', baseUrl: session.baseUrl, host: hostOf(session.baseUrl), sendSession: true }
     console.error(tr(
@@ -45,11 +45,11 @@ export async function makeClient(cmd: Command, purpose: Purpose = 'parse'): Prom
       'The free tier is in use and does not draw on the account. Below are the SoMark account balance and usage.',
     ))
   }
-  console.error(`[${COMMAND}] ${tierLabel(destination.tier)} · ${destination.host}`)
+  console.error(`[${host.command}] ${tierLabel(destination.tier)} · ${destination.host}`)
 
   const options = { baseUrl: destination.baseUrl, timeout: timeoutOption(cmd) }
-  if (!destination.sendSession) return new DoubaoClient(options)
-  return new DoubaoClient(options, {
+  if (!destination.sendSession) return new ConnectorClient(host, options)
+  return new ConnectorClient(host, options, {
     accessToken: () => sessions.accessToken(session),
     recover: rejected => sessions.recover(session, rejected),
     expiredMessage: () => sessions.expiredMessage(),
@@ -82,9 +82,11 @@ export function usageExitCodeFor(err: unknown): number {
 }
 
 /** Parse and usage are the somark CLI's own commands, run with this mode's client and exit codes. */
-export const doubaoContext: CommandContext = {
-  command: COMMAND,
-  makeClient,
-  parseExitCode: exitCodeFor,
-  usageExitCode: usageExitCodeFor,
+export function connectorContext(host: ConnectorHost): CommandContext {
+  return {
+    command: host.command,
+    makeClient: (cmd, purpose) => makeClient(host, cmd, purpose),
+    parseExitCode: exitCodeFor,
+    usageExitCode: usageExitCodeFor,
+  }
 }

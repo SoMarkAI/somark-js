@@ -12,7 +12,7 @@ import { registerUseCommand } from './commands/use.js'
 import { examples } from './help.js'
 import { setWarningsSuppressed } from '../warnings.js'
 
-/** The general somark CLI. `somark --doubao` is a separate program: see src/doubao. */
+/** The general somark CLI. `somark --doubao` and `somark --workbuddy` are separate programs: see src/connector. */
 export function buildSomarkProgram(): Command {
   const program = new Command()
 

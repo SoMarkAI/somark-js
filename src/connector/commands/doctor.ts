@@ -5,19 +5,20 @@ import { SessionStore } from '../../auth/session.js'
 import { examples } from '../../cli/help.js'
 import { printWarning } from '../../cli/output.js'
 import { oxrBaseUrl } from '../../config.js'
-import { COMMAND, doubaoApp, doubaoSessions } from '../app.js'
+import { hostApp, hostSessions, type ConnectorHost } from '../host.js'
 import { currentTier, hostOf, readState, tierLabel } from '../tiers.js'
 
-export function registerDoctorCommand(program: Command): void {
+export function registerDoctorCommand(program: Command, host: ConnectorHost): void {
   program
     .command('doctor')
     .description('Check Node.js, the credential store, the login, the tier and the network')
-    .addHelpText('after', examples(`${COMMAND} doctor`))
-    .action(runChecks)
+    .addHelpText('after', examples(`${host.command} doctor`))
+    .action(() => runChecks(host))
 }
 
-async function runChecks(): Promise<void> {
-  console.log(chalk.bold('SoMark Doctor (Doubao)\n'))
+async function runChecks(host: ConnectorHost): Promise<void> {
+  const { command } = host
+  console.log(chalk.bold(`SoMark Doctor (${host.name})\n`))
   let ok = true
 
   const [major] = process.versions.node.split('.').map(Number)
@@ -36,21 +37,21 @@ async function runChecks(): Promise<void> {
   }
 
   try {
-    const store = await SessionStore.open(doubaoApp())
-    store.load('cn', doubaoApp().clientId)
+    const store = await SessionStore.open(hostApp(host))
+    store.load('cn', host.clientId)
     console.log(chalk.green(`✓ ${tr('系统凭据库可用', 'System credential store available')}`))
   } catch (err) {
     ok = false
     console.error(chalk.red(`✗ ${(err as Error).message}`))
   }
 
-  const sessions = doubaoSessions()
+  const sessions = hostSessions(host)
   const session = await sessions.load()
   if (session) {
     console.log(chalk.green(`✓ ${tr(`已登录（站点 ${session.site}，项目 ${session.projectName}）`, `Logged in (site ${session.site}, project ${session.projectName})`)}`))
   } else {
     ok = false
-    printWarning(tr(`尚未登录：${COMMAND} login`, `Not logged in: ${COMMAND} login`))
+    printWarning(tr(`尚未登录：${command} login`, `Not logged in: ${command} login`))
   }
 
   const state = readState(sessions)
@@ -73,7 +74,7 @@ async function runChecks(): Promise<void> {
     }
   } else if (tier === 'private') {
     ok = false
-    printWarning(tr(`私有化档还没有配置地址：${COMMAND} use private --url <地址>`, `No private address: ${COMMAND} use private --url <address>`))
+    printWarning(tr(`私有化档还没有配置地址：${command} use private --url <地址>`, `No private address: ${command} use private --url <address>`))
   }
 
   if (!ok) process.exitCode = 1

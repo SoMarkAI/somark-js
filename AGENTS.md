@@ -41,21 +41,21 @@ After changes, run the relevant JavaScript tests in this repository and commit t
 `somark login` gets a project session through the browser. The code is in `src/auth/`, which is kept byte-identical with `somark_mcp/src/auth/`: change both. It may only import Node built-ins and `@napi-rs/keyring`, and must never write to stdout (an MCP server's stdout is its protocol).
 
 - Tokens go only into the system credential store. Never into `config.toml`, environment variables, logs or process arguments. Without a credential store `somark login` fails and points to `--api-key`; nothing falls back to plaintext.
-- The device code stays in the memory of the login process. The one exception is `somark --doubao login --no-wait`: the pending login, device code included, goes into the system credential store until `somark --doubao auth wait` finishes it or it expires. Never into a file, a log or stdout.
+- The device code stays in the memory of the login process. The one exception is `login --no-wait` in a connector mode (`somark --doubao`, `somark --workbuddy`): the pending login, device code included, goes into the system credential store until `auth wait` finishes it or it expires. Never into a file, a log or stdout.
 - A request carries one credential: `Authorization: Bearer` or the `api_key` form field, never both.
 - The Bearer token goes only to the API origin the login returned. Redirects are not followed.
 - The authorization page must be on the host the login started from, over https. `SOMARK_AUTH_ORIGIN` may be https, or http on loopback.
 - The session belongs to the CLI. `new SoMark({ apiKey })` sends only `api_key`.
 - The session is separate from the Python CLI's: the two share no lock, and refreshing one refresh token twice makes the server revoke it.
 
-## Doubao Mode
+## Connector Modes: Doubao and WorkBuddy
 
-`somark --doubao <command>` is the CLI as the Doubao Work plugin runs it (`src/doubao/`). It is JavaScript-only: somark-py has no counterpart. The plugin's `cli.json` calls only this form, so what it allows is what Doubao's store review sees.
+`somark --doubao <command>` and `somark --workbuddy <command>` are the CLI as the Doubao Work plugin and the WorkBuddy connector run it (`src/connector/`). Both follow the same rules; everything that differs between them is in `src/connector/host.ts`. They are JavaScript-only: somark-py has no such flag, and its `--profile workbuddy` is a config profile with looser rules. Each plugin's `cli.json` calls only its own form, so what a mode allows is what the platform's store review sees.
 
-- `--doubao` counts only as the first argument. Anywhere else the command fails with exit code 3, so a command is wholly one mode or the other.
-- Browser login only, and every tier (api, oxr, private) needs it. No API key in any form: no option, no environment variable, no config value, no wording in help.
-- Client id `somark-doubao-cli`, fixed in code. Credential-store service `somark-doubao`; settings in `~/.somark-doubao/`. It never reads or writes `~/.somark/` or the general CLI's credential-store entries, and the general CLI never reads this mode's.
-- At startup it removes every `SOMARK_*` environment variable except `SOMARK_LANG`. A development build (`npm run build:dev`, and tests) also keeps `SOMARK_AUTH_ORIGIN` for a test deployment. Never publish a development build.
+- The flag counts only as the first argument, and only one may be given. Otherwise the command fails with exit code 3, so a command is wholly one mode or another.
+- Browser login only, and every tier (api, oxr, private) needs it. No API key in any form: no option, no environment variable, no config value, no wording in help. A private deployment that needs a key cannot be used in these modes.
+- The client id is fixed in code: `somark-doubao-cli`, `somark-workbuddy-cli`. Each mode has its own credential-store service (`somark-doubao`, `somark-workbuddy`) and settings folder (`~/.somark-doubao/`, `~/.somark-workbuddy/`). A mode never reads or writes the other's, `~/.somark/` or the general CLI's credential-store entries, and the general CLI never reads theirs.
+- At startup they remove every `SOMARK_*` environment variable except `SOMARK_LANG`. A development build (`npm run build:dev`, and tests) also keeps `SOMARK_AUTH_ORIGIN` for a test deployment; with a release build, `login` always calls the live site. Never publish a development build.
 - The private tier sends documents to the address the user set, with no credential; choosing that address is the user's responsibility.
-- `status --json` reads only local state, always exits 0, and carries `"mode":"doubao"`. Doubao decides "connected" by matching `"authorized"\s*:\s*true`.
-- Parse and usage are the general CLI's commands, run with a `CommandContext` (`src/cli/context.ts`). A change to them must keep `tests/doubao-cli.test.ts` passing.
+- `status --json` reads only local state, always exits 0, and prints one JSON object with `"mode":"doubao"` or `"mode":"workbuddy"`. Doubao decides "connected" by matching `"authorized"\s*:\s*true`; WorkBuddy by `"statusMatchJson": {"mode": "workbuddy", "authorized": "true"}`, which needs exit code 0 and nothing else on stdout.
+- Parse and usage are the general CLI's commands, run with a `CommandContext` (`src/cli/context.ts`). A change to them must keep `tests/connector-cli.test.ts` passing; it runs every case for both platforms.

@@ -1,6 +1,6 @@
 /**
- * True only in a development build (npm run build:dev) and in tests. `somark --doubao` then also honours
- * SOMARK_AUTH_ORIGIN, to log in against a test deployment. Never publish a development build.
+ * True only in a development build (npm run build:dev) and in tests. `somark --doubao` and
+ * `somark --workbuddy` then also honour SOMARK_AUTH_ORIGIN, to log in against a test deployment. Never publish a development build.
  */
 declare const __DEV_BUILD__: boolean
 

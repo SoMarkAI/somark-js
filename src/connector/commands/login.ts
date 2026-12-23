@@ -8,7 +8,7 @@ import type { SessionManager } from '../../auth/session-manager.js'
 import type { Session } from '../../auth/session.js'
 import { normalizeSite, resolveAuthOrigin, siteForUrl, type Site } from '../../auth/sites.js'
 import { examples } from '../../cli/help.js'
-import { COMMAND, doubaoSessions } from '../app.js'
+import { hostSessions, type ConnectorHost } from '../host.js'
 import { exitCodeFor } from '../runtime.js'
 import { currentTier, readState, setTier, tierLabel, TierConfigError } from '../tiers.js'
 
@@ -20,24 +20,25 @@ interface LoginOptions {
   deviceLabel?: string
 }
 
-export function registerLoginCommand(program: Command): void {
+export function registerLoginCommand(program: Command, host: ConnectorHost): void {
+  const { command } = host
   program
     .command('login')
     .description('Log in to SoMark in the browser. Every tier needs this login')
     .option('--region <site>', 'Official site: cn (default) or ai')
     .option('--no-open', "Don't open the authorization page")
-    .option('--no-wait', `Print the link and code, then return. Finish with: ${COMMAND} auth wait`)
+    .option('--no-wait', `Print the link and code, then return. Finish with: ${command} auth wait`)
     .option('--force', 'Log in again even when already logged in (for example, to choose another project)')
     .option('--device-label <name>', "Name shown in the authorization list. Defaults to this machine's name")
     .addHelpText('after', examples(
-      `${COMMAND} login`,
-      `${COMMAND} login --region ai`,
-      `${COMMAND} login --no-wait   # then: ${COMMAND} auth wait --timeout 5m`,
-      `${COMMAND} login --force`,
+      `${command} login`,
+      `${command} login --region ai`,
+      `${command} login --no-wait   # then: ${command} auth wait --timeout 5m`,
+      `${command} login --force`,
     ))
     .action(async (opts: LoginOptions) => {
       try {
-        await login(opts)
+        await login(host, opts)
       } catch (err) {
         console.error(chalk.red(`✗ ${(err as Error).message}`))
         process.exit(err instanceof TierConfigError ? 3 : Math.max(2, exitCodeFor(err)))
@@ -45,15 +46,16 @@ export function registerLoginCommand(program: Command): void {
     })
 }
 
-export function registerAuthWaitCommand(auth: Command): void {
+export function registerAuthWaitCommand(auth: Command, host: ConnectorHost): void {
+  const { command } = host
   auth
     .command('wait')
-    .description(`Wait for the browser approval of a login started with: ${COMMAND} login --no-wait`)
+    .description(`Wait for the browser approval of a login started with: ${command} login --no-wait`)
     .option('--timeout <duration>', 'How long to wait: 300, 300s or 5m. At most until the request expires', '5m')
-    .addHelpText('after', examples(`${COMMAND} auth wait`, `${COMMAND} auth wait --timeout 10m`))
+    .addHelpText('after', examples(`${command} auth wait`, `${command} auth wait --timeout 10m`))
     .action(async (opts: { timeout: string }) => {
       try {
-        await waitForPending(opts.timeout)
+        await waitForPending(host, opts.timeout)
       } catch (err) {
         console.error(chalk.red(`✗ ${(err as Error).message}`))
         process.exit(err instanceof TierConfigError ? 3 : Math.max(2, exitCodeFor(err)))
@@ -61,15 +63,16 @@ export function registerAuthWaitCommand(auth: Command): void {
     })
 }
 
-async function login(opts: LoginOptions): Promise<void> {
-  const sessions = doubaoSessions()
+async function login(host: ConnectorHost, opts: LoginOptions): Promise<void> {
+  const { command } = host
+  const sessions = hostSessions(host)
   const existing = await sessions.load()
   // Without --region, stay on the site of the current login.
   const site = resolveSite(opts.region, existing?.site)
   if (existing && existing.site === site && !opts.force) {
     console.log(chalk.green(`✓ ${tr('已登录，无需重复登录', 'Already logged in')}`))
     printSession(sessions, existing)
-    console.log(tr(`要重新登录（例如换项目），请运行：${COMMAND} login --force`, `To log in again (for example, to change project), run: ${COMMAND} login --force`))
+    console.log(tr(`要重新登录（例如换项目），请运行：${command} login --force`, `To log in again (for example, to change project), run: ${command} login --force`))
     return
   }
 
@@ -93,8 +96,8 @@ async function login(opts: LoginOptions): Promise<void> {
     await showAuthorization(pending, opts.open)
     console.log('status=authorization_required')
     console.log(tr(
-      `请在浏览器中核对验证码并确认授权，然后运行：${COMMAND} auth wait`,
-      `Check the code in the browser and approve, then run: ${COMMAND} auth wait`,
+      `请在浏览器中核对验证码并确认授权，然后运行：${command} auth wait`,
+      `Check the code in the browser and approve, then run: ${command} auth wait`,
     ))
     return
   }
@@ -105,9 +108,10 @@ async function login(opts: LoginOptions): Promise<void> {
   await finish(sessions, pending, await waitForApproval(pending))
 }
 
-async function waitForPending(timeoutText: string): Promise<void> {
+async function waitForPending(host: ConnectorHost, timeoutText: string): Promise<void> {
+  const { command } = host
   const seconds = parseDuration(timeoutText)
-  const sessions = doubaoSessions()
+  const sessions = hostSessions(host)
   const pending = await sessions.loadPending()
   if (!pending) {
     const session = await sessions.load()
@@ -117,8 +121,8 @@ async function waitForPending(timeoutText: string): Promise<void> {
       return
     }
     throw new BrowserAuthError(tr(
-      `没有等待中的登录，或它已过期。请运行：${COMMAND} login`,
-      `No login is waiting, or it has expired. Run: ${COMMAND} login`,
+      `没有等待中的登录，或它已过期。请运行：${command} login`,
+      `No login is waiting, or it has expired. Run: ${command} login`,
     ))
   }
 
@@ -133,8 +137,8 @@ async function waitForPending(timeoutText: string): Promise<void> {
   } catch (err) {
     if (controller.signal.aborted && Date.now() < pending.expiresAt) {
       throw new BrowserAuthError(tr(
-        `还没有完成授权。请在浏览器中确认后再运行：${COMMAND} auth wait`,
-        `Not approved yet. Approve in the browser, then run again: ${COMMAND} auth wait`,
+        `还没有完成授权。请在浏览器中确认后再运行：${command} auth wait`,
+        `Not approved yet. Approve in the browser, then run again: ${command} auth wait`,
       ))
     }
     // Cancelled, expired or refused: this request is finished.
@@ -174,7 +178,7 @@ function printSession(sessions: SessionManager, session: Session): void {
   console.log(tr(`当前档位：${tierLabel(tier)}`, `Tier: ${tierLabel(tier)}`))
 }
 
-/** The Doubao plugin serves Chinese users first: the China site unless --region or the current login says otherwise. */
+/** The connector platforms serve Chinese users first: the China site unless --region or the current login says otherwise. */
 function resolveSite(region: string | undefined, current: string | undefined): Site {
   if (!region?.trim()) return current === 'ai' ? 'ai' : 'cn'
   const site = normalizeSite(region)

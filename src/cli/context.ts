@@ -1,13 +1,12 @@
 /**
- * What parse and usage need from the CLI around them. The somark CLI and its Doubao mode (`somark --doubao`)
- * share these two commands; only what is listed here differs.
+ * What parse and usage need from the CLI around them. The somark CLI and its connector modes (`somark --doubao`,
+ * `somark --workbuddy`) share these two commands; only what is listed here differs.
  */
 import type { Command } from 'commander'
 import * as fs from 'fs'
-import * as os from 'os'
-import * as path from 'path'
 import { SessionStoreError } from '../auth/errors.js'
 import { tr } from '../auth/locale.js'
+import { HOSTS, hostDir, type ConnectorHost } from '../connector/host.js'
 import { enforceOxrInputLimits, isOxrEndpoint, resolveConfig } from '../config.js'
 import { InvalidParamError } from '../errors.js'
 import type { DocumentParser } from '../resources/parser.js'
@@ -16,14 +15,14 @@ import { globalOptions, isCredentialOrConnectionError, makeClient } from './runt
 
 export type Purpose = 'parse' | 'usage'
 
-/** The part of a client the commands use: the SDK's SoMark, or the Doubao mode's keyless client. */
+/** The part of a client the commands use: the SDK's SoMark, or a connector mode's keyless client. */
 export interface ApiClient {
   parser: DocumentParser
   usage: UsageClient
 }
 
 export interface CommandContext {
-  /** The command as the user types it, for examples and hints: `somark` or `somark --doubao`. */
+  /** The command as the user types it, for examples and hints: `somark`, `somark --doubao` or `somark --workbuddy`. */
   command: string
   makeClient(cmd: Command, purpose: Purpose): Promise<ApiClient>
   /** Checks on input files before anything is sent. */
@@ -34,12 +33,12 @@ export interface CommandContext {
   hintFor?(err: unknown): string | undefined
 }
 
-/** The Doubao mode keeps its login in ~/.somark-doubao. Only whether the folder exists is looked at. */
-function doubaoLoginExists(): boolean {
+/** The connector modes in use on this machine. Only whether their settings folder exists is looked at. */
+function hostsInUse(): ConnectorHost[] {
   try {
-    return fs.existsSync(path.join(os.homedir(), '.somark-doubao'))
+    return HOSTS.filter(host => fs.existsSync(hostDir(host)))
   } catch {
-    return false
+    return []
   }
 }
 
@@ -53,11 +52,12 @@ export const somarkContext: CommandContext = {
   parseExitCode: err => (isCredentialOrConnectionError(err) ? 2 : 1),
   usageExitCode: err => (err instanceof SessionStoreError ? 1 : err instanceof InvalidParamError ? 3 : 2),
   hintFor(err) {
-    // A command copied from the Doubao plugin without its --doubao does not reach the Doubao login.
-    if (!isCredentialOrConnectionError(err) || !doubaoLoginExists()) return undefined
-    return tr(
-      '如果是在豆包中使用，请在命令前加上 --doubao，例如：somark --doubao parse <文件>',
-      'In Doubao, put --doubao first, for example: somark --doubao parse <file>',
-    )
+    // A command copied from a platform's plugin without its flag does not reach that platform's login.
+    if (!isCredentialOrConnectionError(err)) return undefined
+    const hints = hostsInUse().map(({ inPlatform, name, flag, command }) => tr(
+      `如果是${inPlatform.zh}使用，请在命令前加上 ${flag}，例如：${command} parse <文件>`,
+      `In ${name}, put ${flag} first, for example: ${command} parse <file>`,
+    ))
+    return hints.length ? hints.join('\n') : undefined
   },
 }

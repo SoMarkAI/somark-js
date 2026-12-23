@@ -4,11 +4,12 @@ import { tr } from '../../auth/locale.js'
 import type { Session } from '../../auth/session.js'
 import { examples } from '../../cli/help.js'
 import { oxrBaseUrl } from '../../config.js'
-import { COMMAND, doubaoSessions } from '../app.js'
-import { currentTier, hostOf, OXR_ACCEPTS_SESSION, readState, tierLabel, type DoubaoState, type Tier } from '../tiers.js'
+import { hostSessions, type ConnectorHost } from '../host.js'
+import { currentTier, hostOf, OXR_ACCEPTS_SESSION, readState, tierLabel, type ConnectorState, type Tier } from '../tiers.js'
 import { registerAuthWaitCommand } from './login.js'
 
-export function registerAuthCommands(program: Command): void {
+export function registerAuthCommands(program: Command, host: ConnectorHost): void {
+  const { command } = host
   const auth = program.command('auth').description('Login status, waiting for a browser approval, logout')
 
   for (const parent of [program, auth]) {
@@ -16,21 +17,21 @@ export function registerAuthCommands(program: Command): void {
       .command('status')
       .description('Whether this machine is logged in, and which tier requests go to. Never prints a token')
       .option('--json', 'One line of JSON. "authorized" is true when the SoMark login is valid')
-      .addHelpText('after', examples(`${COMMAND} status`, `${COMMAND} status --json`))
-      .action(showStatus)
+      .addHelpText('after', examples(`${command} status`, `${command} status --json`))
+      .action((opts: { json?: boolean }) => showStatus(host, opts))
   }
-  registerAuthWaitCommand(auth)
+  registerAuthWaitCommand(auth, host)
   for (const parent of [program, auth]) {
     parent
       .command('logout')
       .description('Revoke the SoMark login on the server and remove it from this machine. The tier stays')
-      .action(logout)
+      .action(() => logout(host))
   }
 }
 
 export interface StatusPayload {
-  /** Always "doubao": a status line without it did not come from this mode. */
-  mode: 'doubao'
+  /** "doubao" or "workbuddy": a status line without it did not come from a connector mode. */
+  mode: string
   authorized: boolean
   tier: Tier
   site: string | null
@@ -46,7 +47,13 @@ export interface StatusPayload {
   problem: string | null
 }
 
-export function statusPayload(state: DoubaoState, session: Session | undefined, pendingLogin: boolean): StatusPayload {
+export function statusPayload(
+  connector: ConnectorHost,
+  state: ConnectorState,
+  session: Session | undefined,
+  pendingLogin: boolean,
+): StatusPayload {
+  const { command } = connector
   const tier = currentTier(state)
   let host: string | null = null
   let problem: string | null = null
@@ -59,11 +66,11 @@ export function statusPayload(state: DoubaoState, session: Session | undefined, 
     sendsLogin = OXR_ACCEPTS_SESSION
   } else {
     host = state.privateBaseUrl ? hostOf(state.privateBaseUrl) || null : null
-    if (!host) problem = tr(`私有化档还没有配置地址：${COMMAND} use private --url <地址>`, `No private address: ${COMMAND} use private --url <address>`)
+    if (!host) problem = tr(`私有化档还没有配置地址：${command} use private --url <地址>`, `No private address: ${command} use private --url <address>`)
   }
-  if (!session) problem = tr(`尚未登录：${COMMAND} login`, `Not logged in: ${COMMAND} login`)
+  if (!session) problem = tr(`尚未登录：${command} login`, `Not logged in: ${command} login`)
   return {
-    mode: 'doubao',
+    mode: connector.mode,
     authorized: session !== undefined,
     tier,
     site: session?.site ?? null,
@@ -77,9 +84,10 @@ export function statusPayload(state: DoubaoState, session: Session | undefined, 
   }
 }
 
-/** Local only, no network: Doubao runs this to decide whether to show "connected". Always exit code 0. */
-async function showStatus(opts: { json?: boolean }): Promise<void> {
-  const sessions = doubaoSessions()
+/** Local only, no network: the platform runs this to decide whether to show "connected". Always exit code 0. */
+async function showStatus(host: ConnectorHost, opts: { json?: boolean }): Promise<void> {
+  const { command } = host
+  const sessions = hostSessions(host)
   const session = await sessions.load()
   let pending = false
   try {
@@ -87,13 +95,13 @@ async function showStatus(opts: { json?: boolean }): Promise<void> {
   } catch {
     pending = false
   }
-  const payload = statusPayload(readState(sessions), session, pending)
+  const payload = statusPayload(host, readState(sessions), session, pending)
 
   if (opts.json) {
     console.log(JSON.stringify(payload))
     return
   }
-  console.log('mode=doubao')
+  console.log(`mode=${payload.mode}`)
   console.log(`authorized=${payload.authorized}`)
   console.log(`tier=${payload.tier}`)
   if (session) {
@@ -101,15 +109,15 @@ async function showStatus(opts: { json?: boolean }): Promise<void> {
     console.log(tr(`项目：${session.projectName}（${session.projectId}）`, `Project: ${session.projectName} (${session.projectId})`))
     console.log(tr(`登录有效期至：${payload.session_expires_at}`, `Login valid until: ${payload.session_expires_at}`))
   } else if (pending) {
-    console.log(tr(`有一个登录在等待浏览器确认：${COMMAND} auth wait`, `A login is waiting for browser approval: ${COMMAND} auth wait`))
+    console.log(tr(`有一个登录在等待浏览器确认：${command} auth wait`, `A login is waiting for browser approval: ${command} auth wait`))
   }
   console.log(tr(`档位：${tierLabel(payload.tier)}`, `Tier: ${tierLabel(payload.tier)}`) + (payload.host ? ` · ${payload.host}` : ''))
   if (payload.problem) console.log(chalk.yellow(payload.problem))
 }
 
-/** Only this mode's login. The general somark CLI's login and config file are not touched. */
-async function logout(): Promise<void> {
-  const sessions = doubaoSessions()
+/** Only this mode's login. Another mode's login, and the general somark CLI's login and config file, are not touched. */
+async function logout(host: ConnectorHost): Promise<void> {
+  const sessions = hostSessions(host)
   await sessions.clearPending()
   const { hadSession, revoked, removed } = await sessions.logout()
   if (!hadSession) {

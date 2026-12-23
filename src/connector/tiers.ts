@@ -1,5 +1,5 @@
 /**
- * The Doubao mode's three tiers. Every tier needs the official login first; the tier only decides where requests go.
+ * The connector modes' three tiers. Every tier needs the official login first; the tier only decides where requests go.
  *   api      the official API the login returned, with the session token
  *   oxr      the free tier of the login's site (10 MB / 20 pages / 8 formats), without a credential
  *   private  the address the user set with `use private --url`, without a credential
@@ -12,7 +12,7 @@ import type { State, StateFile } from '../auth/state.js'
 import { tr } from '../auth/locale.js'
 import { isOfficialHostName, isOxrEndpoint, oxrBaseUrl } from '../config.js'
 import { SoMarkError } from '../errors.js'
-import { COMMAND } from './app.js'
+import type { ConnectorHost } from './host.js'
 
 export type Tier = 'api' | 'oxr' | 'private'
 
@@ -26,10 +26,12 @@ export const DEFAULT_TIER: Tier = 'api'
 export const OXR_ACCEPTS_SESSION = false
 
 /** What to suggest when a file is over the free tier's limits. */
-export const OXR_LIMIT_HINT = `Switch tiers only if the user asks: ${COMMAND} use api`
+export function oxrLimitHint(host: ConnectorHost): string {
+  return `Switch tiers only if the user asks: ${host.command} use api`
+}
 
-/** The mode's settings, kept next to the session bookkeeping in ~/.somark-doubao. */
-export interface DoubaoState extends State {
+/** The mode's settings, kept next to the session bookkeeping in the host's folder. */
+export interface ConnectorState extends State {
   /** The tier requests go to. Missing means api. */
   tier?: Tier
   /** The private deployment's API address, set by `use private --url`. */
@@ -44,8 +46,8 @@ export class TierConfigError extends SoMarkError {
   }
 }
 
-export function readState(sessions: SessionManager): DoubaoState {
-  return sessions.state.read() as DoubaoState
+export function readState(sessions: SessionManager): ConnectorState {
+  return sessions.state.read() as ConnectorState
 }
 
 function stripSlashes(url: string): string {
@@ -57,7 +59,7 @@ export function normalizeTier(value: string | undefined): Tier | undefined {
   return (TIERS as readonly string[]).includes(choice) ? (choice as Tier) : undefined
 }
 
-export function currentTier(state: DoubaoState): Tier {
+export function currentTier(state: ConnectorState): Tier {
   return normalizeTier(state.tier) ?? DEFAULT_TIER
 }
 
@@ -77,7 +79,7 @@ export interface PrivateUrl {
  * Check an address for `use private --url`. Whether it is the right server is the user's responsibility;
  * this only refuses what cannot be a private deployment.
  */
-export function checkPrivateUrl(value: string): PrivateUrl {
+export function checkPrivateUrl(host: ConnectorHost, value: string): PrivateUrl {
   const text = String(value ?? '').trim()
   const url = parseUrl(text)
   if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
@@ -91,10 +93,10 @@ export function checkPrivateUrl(value: string): PrivateUrl {
   }
   const normalized = stripSlashes(url.href)
   if (isOxrEndpoint(normalized)) {
-    throw new TierConfigError(tr(`这是 SoMark 免费档的地址，请运行：${COMMAND} use oxr`, `This is the SoMark free tier. Run: ${COMMAND} use oxr`))
+    throw new TierConfigError(tr(`这是 SoMark 免费档的地址，请运行：${host.command} use oxr`, `This is the SoMark free tier. Run: ${host.command} use oxr`))
   }
   if (isOfficialHostName(normalized)) {
-    throw new TierConfigError(tr(`这是 SoMark 官网的地址，请运行：${COMMAND} use api`, `This is the official SoMark API. Run: ${COMMAND} use api`))
+    throw new TierConfigError(tr(`这是 SoMark 官网的地址，请运行：${host.command} use api`, `This is the official SoMark API. Run: ${host.command} use api`))
   }
   return { url: normalized, host: url.host, plaintext: url.protocol === 'http:' && !isLoopbackUrl(normalized) }
 }
@@ -107,7 +109,7 @@ export interface Destination {
   sendSession: boolean
 }
 
-export function resolveDestination(state: DoubaoState, session: Session): Destination {
+export function resolveDestination(host: ConnectorHost, state: ConnectorState, session: Session): Destination {
   const tier = currentTier(state)
   if (tier === 'oxr') {
     const baseUrl = oxrBaseUrl(session.site)
@@ -117,20 +119,20 @@ export function resolveDestination(state: DoubaoState, session: Session): Destin
     const saved = state.privateBaseUrl
     if (!saved) {
       throw new TierConfigError(tr(
-        `当前是私有化档，但还没有配置私有地址。请运行：${COMMAND} use private --url <地址>，或 ${COMMAND} use api`,
-        `The private tier is selected but no address is set. Run: ${COMMAND} use private --url <address>, or ${COMMAND} use api`,
+        `当前是私有化档，但还没有配置私有地址。请运行：${host.command} use private --url <地址>，或 ${host.command} use api`,
+        `The private tier is selected but no address is set. Run: ${host.command} use private --url <address>, or ${host.command} use api`,
       ))
     }
     // Checked again: the settings file may have been edited by hand.
-    const { url, host } = checkPrivateUrl(saved)
-    return { tier, baseUrl: url, host, sendSession: false }
+    const target = checkPrivateUrl(host, saved)
+    return { tier, baseUrl: target.url, host: target.host, sendSession: false }
   }
   return { tier, baseUrl: session.baseUrl, host: hostOf(session.baseUrl), sendSession: true }
 }
 
 export function setTier(file: StateFile, tier: Tier, privateBaseUrl?: string): void {
   file.update(state => {
-    const settings = state as DoubaoState
+    const settings = state as ConnectorState
     settings.tier = tier
     if (privateBaseUrl !== undefined) settings.privateBaseUrl = privateBaseUrl
   })
