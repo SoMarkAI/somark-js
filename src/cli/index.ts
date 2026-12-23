@@ -1,45 +1,16 @@
 #!/usr/bin/env node
-import { Command } from 'commander'
-import pkg from '../../package.json' with { type: 'json' }
-const { version } = pkg
-import { registerParseCommand } from './commands/parse.js'
-import { registerUsageCommand } from './commands/usage.js'
-import { registerPdfCommand } from './commands/pdf.js'
-import { registerPreviewCommand } from './commands/preview.js'
-import { registerDoctorCommand } from './commands/doctor.js'
-import { registerConfigCommand } from './commands/config.js'
-import { registerLoginCommand } from './commands/login.js'
-import { registerAuthCommands } from './commands/auth.js'
-import { registerUseCommand } from './commands/use.js'
-import { examples } from './help.js'
-import { setWarningsSuppressed } from '../warnings.js'
+import { doubaoArgs, runDoubao } from '../doubao/entry.js'
 
-const program = new Command()
-
-program
-  .name('somark')
-  .description('SoMark SDK + CLI — Document parsing, PDF processing, and SoMarkDown preview. [JS]')
-  .version(version)
-  .helpOption('-h, --help', 'display help for command')
-  .option('--api-key <key>', 'API key for this command. Env SOMARK_API_KEY does not override the active mode.')
-  .option('--base-url <url>', 'Base URL')
-  .option('--timeout <seconds>', 'Request timeout in seconds', '60')
-  .option('--no-warnings', 'Suppress SoMark warnings')
-  .addHelpText('after', examples('somark parse document.pdf --formats md,json --out output.md', 'somark usage --format table'))
-
-registerParseCommand(program)
-registerUsageCommand(program)
-registerPdfCommand(program)
-registerPreviewCommand(program)
-registerDoctorCommand(program)
-registerConfigCommand(program)
-registerLoginCommand(program)
-registerUseCommand(program)
-registerAuthCommands(program)
-
-program.hook('preAction', (_thisCommand, actionCommand) => {
-  const optsWithGlobals = actionCommand.optsWithGlobals?.() ?? program.opts()
-  setWarningsSuppressed(Boolean(optsWithGlobals.warnings === false))
-})
-
-program.parse()
+// `somark --doubao ...` is the Doubao Work plugin's mode: its own login, settings and rules. The flag must come
+// first, so a command is wholly one mode or the other.
+const { doubao, misplaced, rest } = doubaoArgs(process.argv.slice(2))
+if (doubao) {
+  await runDoubao(rest)
+} else if (misplaced) {
+  console.error('✗ --doubao must come right after somark, for example: somark --doubao login')
+  console.error('✗ --doubao 必须紧跟在 somark 后面，例如：somark --doubao login')
+  process.exit(3)
+} else {
+  const { buildSomarkProgram } = await import('./program.js')
+  buildSomarkProgram().parse()
+}

@@ -1,3 +1,9 @@
+/**
+ * True only in a development build (npm run build:dev) and in tests. `somark --doubao` then also honours
+ * SOMARK_AUTH_ORIGIN, to log in against a test deployment. Never publish a development build.
+ */
+declare const __DEV_BUILD__: boolean
+
 declare module '@hyzyla/pdfium' {
   export class PDFiumLibrary {
     static init(): Promise<PDFiumLibrary>

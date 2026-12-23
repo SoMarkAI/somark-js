@@ -1,0 +1,80 @@
+import { Command } from 'commander'
+import chalk from 'chalk'
+import { tr } from '../../auth/locale.js'
+import { SessionStore } from '../../auth/session.js'
+import { examples } from '../../cli/help.js'
+import { printWarning } from '../../cli/output.js'
+import { oxrBaseUrl } from '../../config.js'
+import { COMMAND, doubaoApp, doubaoSessions } from '../app.js'
+import { currentTier, hostOf, readState, tierLabel } from '../tiers.js'
+
+export function registerDoctorCommand(program: Command): void {
+  program
+    .command('doctor')
+    .description('Check Node.js, the credential store, the login, the tier and the network')
+    .addHelpText('after', examples(`${COMMAND} doctor`))
+    .action(runChecks)
+}
+
+async function runChecks(): Promise<void> {
+  console.log(chalk.bold('SoMark Doctor (Doubao)\n'))
+  let ok = true
+
+  const [major] = process.versions.node.split('.').map(Number)
+  if (major >= 18) {
+    console.log(chalk.green(`✓ Node.js ${process.versions.node}`))
+  } else {
+    ok = false
+    console.error(chalk.red(`✗ Node.js ${process.versions.node} (>=18 required)`))
+  }
+
+  try {
+    await import('@hyzyla/pdfium')
+    console.log(chalk.green(`✓ ${tr('PDF 页数检查可用（免费档需要）', 'PDF page counting available (needed by the free tier)')}`))
+  } catch {
+    printWarning(tr('@hyzyla/pdfium 不可用，免费档无法检查 PDF 页数', '@hyzyla/pdfium is unavailable: the free tier cannot count PDF pages'))
+  }
+
+  try {
+    const store = await SessionStore.open(doubaoApp())
+    store.load('cn', doubaoApp().clientId)
+    console.log(chalk.green(`✓ ${tr('系统凭据库可用', 'System credential store available')}`))
+  } catch (err) {
+    ok = false
+    console.error(chalk.red(`✗ ${(err as Error).message}`))
+  }
+
+  const sessions = doubaoSessions()
+  const session = await sessions.load()
+  if (session) {
+    console.log(chalk.green(`✓ ${tr(`已登录（站点 ${session.site}，项目 ${session.projectName}）`, `Logged in (site ${session.site}, project ${session.projectName})`)}`))
+  } else {
+    ok = false
+    printWarning(tr(`尚未登录：${COMMAND} login`, `Not logged in: ${COMMAND} login`))
+  }
+
+  const state = readState(sessions)
+  const tier = currentTier(state)
+  const target = tier === 'api'
+    ? session?.baseUrl
+    : tier === 'oxr'
+      ? oxrBaseUrl(session?.site)
+      : state.privateBaseUrl
+  console.log(tr(`档位：${tierLabel(tier)}`, `Tier: ${tierLabel(tier)}`) + (target ? ` · ${hostOf(target)}` : ''))
+  if (target) {
+    // Reachability only: no credential, no document.
+    try {
+      const origin = new URL(target).origin
+      const res = await fetch(origin, { method: 'HEAD', signal: AbortSignal.timeout(5000) })
+      console.log(chalk.green(`✓ ${hostOf(target)} ${tr('可连接', 'reachable')} (${res.status})`))
+    } catch (e) {
+      ok = false
+      console.error(chalk.red(`✗ ${hostOf(target)} ${tr('无法连接', 'unreachable')}: ${(e as Error).message}`))
+    }
+  } else if (tier === 'private') {
+    ok = false
+    printWarning(tr(`私有化档还没有配置地址：${COMMAND} use private --url <地址>`, `No private address: ${COMMAND} use private --url <address>`))
+  }
+
+  if (!ok) process.exitCode = 1
+}

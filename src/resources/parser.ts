@@ -41,12 +41,19 @@ function unfinishedTaskId(result: Record<string, unknown>): string | undefined {
   return UNFINISHED_STATUSES.has(status) ? taskId : undefined
 }
 
+export interface DocumentParserOptions {
+  /** What to suggest when a file is over the free tier's limits. Defaults to the somark CLI's own advice. */
+  oxrLimitHint?: string
+}
+
 /** The free tier's limits apply only when this request goes to the free tier. */
-async function enforceOxrForHttp(http: HttpClient, files: string[]): Promise<void> {
-  if (isOxrEndpoint(http.getBaseUrl())) await enforceOxrInputLimits(files)
+async function enforceOxrForHttp(http: HttpClient, files: string[], hint: string | undefined): Promise<void> {
+  if (isOxrEndpoint(http.getBaseUrl())) await enforceOxrInputLimits(files, hint)
 }
 
 export function requireParserCredentials(http: HttpClient): void {
+  // A keyless client was built after its caller checked the login and chose the address.
+  if (http.isKeyless()) return
   if (http.hasSession()) return
   const blocked = http.getRequestBlocked()
   if (blocked) throw new AuthenticationError(blocked)
@@ -61,9 +68,11 @@ export function requireParserCredentials(http: HttpClient): void {
 
 export class DocumentParser {
   private _http: HttpClient
+  private oxrLimitHint: string | undefined
 
-  constructor(http: HttpClient) {
+  constructor(http: HttpClient, opts: DocumentParserOptions = {}) {
     this._http = http
+    this.oxrLimitHint = opts.oxrLimitHint
   }
 
   private checkApiKey(): void {
@@ -109,7 +118,7 @@ export class DocumentParser {
     this.checkApiKey()
     const { files, isBatch } = resolveFileInputs(opts.file, opts.fileList)
     ensureFilesExist(files)
-    await enforceOxrForHttp(this._http, files)
+    await enforceOxrForHttp(this._http, files, this.oxrLimitHint)
     const { results: responses, warnings } = await runLimited(files, file => this.parseOne({ ...opts, file }))
     if (isBatch) {
       emitWarnings(warnings)
@@ -138,7 +147,7 @@ export class DocumentParser {
     this.checkApiKey()
     const { files, isBatch } = resolveFileInputs(opts.file, opts.fileList)
     ensureFilesExist(files)
-    await enforceOxrForHttp(this._http, files)
+    await enforceOxrForHttp(this._http, files, this.oxrLimitHint)
     const { results: tasks, warnings } = await runLimited(files, file => this.createOne({ ...opts, file }))
     if (isBatch) {
       emitWarnings(warnings)

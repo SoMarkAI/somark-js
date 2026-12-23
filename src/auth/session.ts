@@ -163,6 +163,19 @@ export class SessionStore {
     this.guard(() => this.backend.deletePassword(this.service, entryUser(site, clientId)))
   }
 
+  /** A login started with --no-wait. It holds the device code, so it lives here and not in a file. */
+  savePending(clientId: string, raw: string): void {
+    this.guard(() => this.backend.setPassword(this.service, pendingUser(clientId), raw))
+  }
+
+  loadPending(clientId: string): string | undefined {
+    return this.guard(() => this.backend.getPassword(this.service, pendingUser(clientId))) ?? undefined
+  }
+
+  deletePending(clientId: string): void {
+    this.guard(() => this.backend.deletePassword(this.service, pendingUser(clientId)))
+  }
+
   private guard<T>(action: () => T): T {
     try {
       return action()
@@ -174,4 +187,8 @@ export class SessionStore {
 
 function entryUser(site: string, clientId: string): string {
   return `${site}:${clientId}`
+}
+
+function pendingUser(clientId: string): string {
+  return `pending:${clientId}`
 }

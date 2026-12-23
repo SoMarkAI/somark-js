@@ -2,7 +2,6 @@ import { Command } from 'commander'
 import chalk from 'chalk'
 import * as fs from 'fs'
 import ora from 'ora'
-import { enforceOxrInputLimits, isOxrEndpoint, resolveConfig } from '../../config.js'
 import { InvalidParamError } from '../../errors.js'
 import {
   normalizeSaveFormats,
@@ -13,9 +12,10 @@ import {
 } from '../../models.js'
 import { examples } from '../help.js'
 import { resolveCliFileInputs } from '../../resources/parse-core.js'
-import { globalOptions, isCredentialOrConnectionError, makeClient } from '../runtime.js'
+import { somarkContext, type CommandContext } from '../context.js'
 
-export function registerParseCommand(program: Command): void {
+export function registerParseCommand(program: Command, ctx: CommandContext = somarkContext): void {
+  const name = ctx.command
   program
     .command('parse [files...]')
     .description('Parse a document')
@@ -38,11 +38,11 @@ export function registerParseCommand(program: Command): void {
     .option('--wait', 'Wait for async task (use with --task-id)')
     .option('--verbose', 'Verbose output')
     .addHelpText('after', examples(
-      'somark parse document.pdf --formats md,json --out parsed/',
-      'somark parse a.pdf b.pdf --out parsed/',
-      'somark parse --file-list files.txt --out parsed/',
-      'somark parse document.pdf --async',
-      'somark parse --task-id TASK_ID --wait',
+      `${name} parse document.pdf --formats md,json --out parsed/`,
+      `${name} parse a.pdf b.pdf --out parsed/`,
+      `${name} parse --file-list files.txt --out parsed/`,
+      `${name} parse document.pdf --async`,
+      `${name} parse --task-id TASK_ID --wait`,
     ))
     .action(async (filesArg: string[] | undefined, opts: Record<string, unknown>, cmd: Command) => {
       const formats = normalizeSaveFormats(opts.formats as string)
@@ -65,12 +65,11 @@ export function registerParseCommand(program: Command): void {
       const isBatch = files.length > 1 || opts.fileList !== undefined
 
       try {
-        const client = await makeClient(cmd)
+        const client = await ctx.makeClient(cmd, 'parse')
         if (files.length) {
           const missing = files.filter(file => !fs.existsSync(file))
           if (missing.length) throw new InvalidParamError(`File not found: ${missing.join(', ')}`)
-          const { apiKey, baseUrl } = globalOptions(cmd)
-          if (isOxrEndpoint(resolveConfig({ apiKey, baseUrl }).baseUrl)) await enforceOxrInputLimits(files)
+          await ctx.checkFiles?.(files, cmd)
         }
         if (opts.taskId) {
           const task = client.parser.task(opts.taskId as string)
@@ -114,7 +113,7 @@ export function registerParseCommand(program: Command): void {
           console.log(`Task submitted: ${task.id}`)
           console.log(`Status: ${task.status}`)
           console.log(`\nTo retrieve results later:`)
-          console.log(`  somark parse --task-id ${task.id} --wait`)
+          console.log(`  ${name} parse --task-id ${task.id} --wait`)
           return
         }
 
@@ -145,7 +144,9 @@ export function registerParseCommand(program: Command): void {
       } catch (err) {
         const e = err as Error
         console.error(chalk.red(`✗ ${e.message}`))
-        process.exit(isCredentialOrConnectionError(err) ? 2 : 1)
+        const hint = ctx.hintFor?.(err)
+        if (hint) console.error(hint)
+        process.exit(ctx.parseExitCode(err))
       }
     })
 }

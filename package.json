@@ -30,6 +30,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "build:dev": "tsup --env.DEV_BUILD 1",
     "test": "npm run build && vitest run",
     "test:watch": "vitest"
   },

@@ -1,6 +1,10 @@
 import { defineConfig } from 'tsup'
 
-export default defineConfig([
+/**
+ * `npm run build:dev` (tsup --env.DEV_BUILD 1) sets __DEV_BUILD__ in the CLI, so that `somark --doubao` also
+ * honours SOMARK_AUTH_ORIGIN for a test deployment. A release build leaves it false. Never publish a development build.
+ */
+export default defineConfig(options => [
   // SDK library entry — no shebang banner
   {
     entry: { index: 'src/index.ts' },
@@ -21,5 +25,8 @@ export default defineConfig([
     clean: false,
     external: [/vendor\//, '@hyzyla/pdfium', 'pngjs'],
     outExtension: () => ({ js: '.mjs' }),
+    // One file, as before: the CLI's lazy imports stay inside it.
+    splitting: false,
+    define: { __DEV_BUILD__: JSON.stringify(options.env?.DEV_BUILD === '1') },
   },
 ])

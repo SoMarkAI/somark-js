@@ -12,6 +12,7 @@ function createMockHttp(apiKey: string | undefined, baseUrl = 'https://somark.cn
   return {
     getApiKey: () => apiKey,
     hasSession: () => false,
+    isKeyless: () => false,
     getBaseUrl: () => baseUrl,
     getRequestBlocked: () => undefined,
     getPrivateBaseUrl: () => undefined,

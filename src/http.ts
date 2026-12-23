@@ -1,5 +1,6 @@
 import { reasonHint } from './auth/credential-choice.js'
 import { SessionExpiredError } from './auth/errors.js'
+import { text } from './auth/locale.js'
 import { messageOf, reasonOf } from './auth/request.js'
 import { raiseForCode, APIError, ConnectionError, CredentialRejectedError, RequestTimeoutError } from './errors.js'
 
@@ -24,6 +25,28 @@ export interface HttpClientOptions {
   /** Why no request may be sent, when it may not. Ignored with a session. */
   requestBlocked?: string
   activeMode?: string
+  /**
+   * The Doubao mode: the caller chose the address and whether the session goes along. No API key is ever
+   * sent, nothing from the general config applies, and error hints never mention a key.
+   */
+  keyless?: boolean
+}
+
+/** Hints for a credential the API rejected, for a client that never sends an API key. */
+const KEYLESS_REASON_HINTS: Record<string, { zh: string; en: string }> = {
+  project_unavailable: {
+    zh: '授权所属的项目已不可用（可能已删除），请重新登录并选择项目',
+    en: "The authorization's project is no longer available. Log in again and choose a project.",
+  },
+  multiple_credentials: {
+    zh: '一次请求只能使用一种凭证',
+    en: 'A request can carry only one credential.',
+  },
+}
+
+function keylessHint(reason: string): string | undefined {
+  const hint = KEYLESS_REASON_HINTS[reason]
+  return hint && text(hint)
 }
 
 type FormFields = Record<string, string | string[] | undefined>
@@ -37,15 +60,22 @@ export class HttpClient {
   private session: SessionCredential | undefined
   private requestBlocked: string | undefined
   private activeMode: string | undefined
+  private keyless: boolean
 
   constructor(opts: HttpClientOptions) {
-    this.apiKey = opts.session ? undefined : opts.apiKey
+    this.keyless = opts.keyless === true
+    this.apiKey = opts.session || this.keyless ? undefined : opts.apiKey
     this.baseUrl = opts.baseUrl.replace(/\/$/, '')
     this.timeoutMs = opts.timeout * 1000
     this.maxRetries = opts.maxRetries
     this.session = opts.session
-    this.requestBlocked = opts.session ? undefined : opts.requestBlocked
+    this.requestBlocked = opts.session || this.keyless ? undefined : opts.requestBlocked
     this.activeMode = opts.activeMode
+  }
+
+  /** The Doubao mode's client: never an API key, and the caller has already checked the login. */
+  isKeyless(): boolean {
+    return this.keyless
   }
 
   getApiKey(): string | undefined {
@@ -138,7 +168,7 @@ export class HttpClient {
             attempt -= 1 // Resending with the renewed token is not a retry.
             continue
           }
-          throw httpError(response, payload)
+          throw httpError(response, payload, this.keyless)
         }
 
         const result = await readResult(response)
@@ -177,10 +207,11 @@ async function readResult(response: Response): Promise<Record<string, unknown>> 
   }
 }
 
-function httpError(response: Response, payload: unknown): Error {
+function httpError(response: Response, payload: unknown, keyless: boolean): Error {
   const { status } = response
   const reason = reasonOf(payload) || undefined
-  const detail = (reason && reasonHint(reason)) || messageOf(payload) || (payload as { msg?: string } | undefined)?.msg
+  const hint = reason && (keyless ? keylessHint(reason) : reasonHint(reason))
+  const detail = hint || messageOf(payload) || (payload as { msg?: string } | undefined)?.msg
   const message = detail || `HTTP ${status}: ${response.statusText}`
   const payloadCode = Number((payload as { code?: unknown } | undefined)?.code ?? NaN)
   const code = Number.isInteger(payloadCode) ? payloadCode : status
