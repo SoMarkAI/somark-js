@@ -15,6 +15,7 @@ function createMockHttp(apiKey: string | undefined, baseUrl = 'https://somark.cn
     isKeyless: () => false,
     getBaseUrl: () => baseUrl,
     getRequestBlocked: () => undefined,
+    isSomarkApi: () => true,
     getPrivateBaseUrl: () => undefined,
     post: vi.fn(),
   } as unknown as HttpClient

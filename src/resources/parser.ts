@@ -92,7 +92,7 @@ export class DocumentParser {
 
   private async parseOne(opts: Omit<ParseOptions, 'file' | 'fileList'> & { file: string }): Promise<ParseResponse> {
     this.checkApiKey()
-    const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig })
+    const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig, somarkApi: this._http.isSomarkApi() })
     const buffer = fs.readFileSync(opts.file)
     const fileName = path.basename(opts.file)
     const upload = { name: fileName, buffer, mimeType: 'application/octet-stream' }
@@ -129,7 +129,7 @@ export class DocumentParser {
 
   private async createOne(opts: Omit<ParseOptions, 'file' | 'fileList'> & { file: string }): Promise<Task> {
     this.checkApiKey()
-    const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig })
+    const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig, somarkApi: this._http.isSomarkApi() })
     const buffer = fs.readFileSync(opts.file)
     const fileName = path.basename(opts.file)
     const upload = { name: fileName, buffer, mimeType: 'application/octet-stream' }

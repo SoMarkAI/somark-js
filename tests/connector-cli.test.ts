@@ -283,6 +283,23 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
       expect(lastJson()).toMatchObject({ authorized: true, pending_login: false })
     })
 
+    it('stops auth wait after its --timeout, and keeps the login for the next auth wait', async () => {
+      answerLogin()
+      await run('login', '--no-wait', '--no-open')
+      const approved = answer
+      answer = () => json({ code: 0, data: { status: 'pending' } })
+      const started = Date.now()
+      await expect(run('auth', 'wait', '--timeout', '1s')).rejects.toThrow('exit 2')
+      expect(Date.now() - started).toBeLessThan(4000)
+      expect(err.join('\n')).toContain('还没有完成授权')
+      await expect(run('auth', 'wait', '--timeout', 'soon')).rejects.toThrow('exit 3')
+
+      answer = approved
+      await run('auth', 'wait')
+      await run('status', '--json')
+      expect(lastJson()).toMatchObject({ authorized: true, pending_login: false })
+    })
+
     it('says so when auth wait has nothing to wait for', async () => {
       await expect(run('auth', 'wait')).rejects.toThrow('exit 2')
       expect(err.join('\n')).toContain('没有等待中的登录')
@@ -344,6 +361,18 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
       expect(sent(0)).toEqual({ url: 'https://somark.cn/api/v1/parse/sync', bearer: 'Bearer access-1', apiKey: null })
       expect(stdout.join('')).toContain('# ok')
       expect(err.join('\n')).toContain('官网档（api） · somark.cn')
+    })
+
+    it('turns page rotation and word tracing on only when asked', async () => {
+      signIn()
+      answer = () => json({ code: 0, data: { task_id: 't1', metadata: { page_num: 1 }, result: { outputs: { markdown: '# ok\n', json: { pages: [] } } } } })
+      const features = (index: number) => JSON.parse((requests[index].body as FormData).get('feature_config') as string)
+      await run('parse', file())
+      expect(features(0).enable_page_rotate).toBe(false)
+      expect(features(0)).not.toHaveProperty('enable_word_tracing')
+      await run('parse', file(), '--page-rotate', '--word-tracing')
+      expect(features(1)).toMatchObject({ enable_page_rotate: true, enable_word_tracing: true })
+      expect((requests[1].body as FormData).getAll('output_formats')).toContain('json')
     })
 
     it('reports a login that can no longer be renewed', async () => {

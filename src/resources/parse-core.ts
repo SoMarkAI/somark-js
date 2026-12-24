@@ -8,6 +8,8 @@ export interface ParseOptionsCore {
   formats?: string[]
   elementFormats?: ElementFormats
   extractConfig?: ExtractConfig
+  /** The request goes to SoMark's own API, not to a private deployment. */
+  somarkApi?: boolean
 }
 
 export interface ResolvedFileInputs {
@@ -27,6 +29,8 @@ const VALID_FORMAT_HINT = 'md, markdown, json, zip'
 
 export function buildParseData(opts: ParseOptionsCore): Record<string, string | string[] | undefined> {
   const data: Record<string, string | string[] | undefined> = {}
+  // `chars` only exists in the JSON output, so tracing asks for it too.
+  const tracing = !!opts.extractConfig?.enableWordTracing
   if (opts.formats?.length) {
     const mapped = opts.formats.map(f => {
       const normalized = normalizeOutputFormat(f)
@@ -36,7 +40,7 @@ export function buildParseData(opts: ParseOptionsCore): Record<string, string | 
     if (invalid.length) {
       throw new InvalidParamError(`Unsupported output format: ${invalid.join(', ')}. Valid formats: ${VALID_FORMAT_HINT}.`)
     }
-    data.output_formats = mapped
+    data.output_formats = tracing && !mapped.includes('json') ? [...mapped, 'json'] : mapped
   }
   if (opts.elementFormats) {
     const ef = opts.elementFormats
@@ -47,8 +51,8 @@ export function buildParseData(opts: ParseOptionsCore): Record<string, string | 
     if (ef.cs) efObj.cs = ef.cs
     if (Object.keys(efObj).length) data.element_formats = JSON.stringify(efObj)
   }
-  if (opts.extractConfig) {
-    const ec = opts.extractConfig
+  if (opts.extractConfig || opts.somarkApi) {
+    const ec = opts.extractConfig ?? {}
     const fcObj: Record<string, boolean> = {}
     if (ec.enableTextCrossPage !== undefined) fcObj.enable_text_cross_page = ec.enableTextCrossPage
     if (ec.enableTableCrossPage !== undefined) fcObj.enable_table_cross_page = ec.enableTableCrossPage
@@ -57,6 +61,12 @@ export function buildParseData(opts: ParseOptionsCore): Record<string, string | 
     if (ec.enableTableImage !== undefined) fcObj.enable_table_image = ec.enableTableImage
     if (ec.enableImageUnderstanding !== undefined) fcObj.enable_image_understanding = ec.enableImageUnderstanding
     if (ec.keepHeaderFooter !== undefined) fcObj.keep_header_footer = ec.keepHeaderFooter
+    // Sent only when on, so a server without the feature sees the same request as before.
+    if (ec.enableWordTracing) fcObj.enable_word_tracing = true
+    // Off has to be said: the server may rotate by default. A private deployment may be too old to know the key,
+    // so it only gets a value the caller chose.
+    const pageRotate = ec.enablePageRotate ?? (opts.somarkApi ? false : undefined)
+    if (pageRotate !== undefined) fcObj.enable_page_rotate = pageRotate
     if (Object.keys(fcObj).length) data.feature_config = JSON.stringify(fcObj)
   }
   return data

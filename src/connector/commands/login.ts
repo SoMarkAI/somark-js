@@ -53,9 +53,11 @@ export function registerAuthWaitCommand(auth: Command, host: ConnectorHost): voi
     .description(`Wait for the browser approval of a login started with: ${command} login --no-wait`)
     .option('--timeout <duration>', 'How long to wait: 300, 300s or 5m. At most until the request expires', '5m')
     .addHelpText('after', examples(`${command} auth wait`, `${command} auth wait --timeout 10m`))
-    .action(async (opts: { timeout: string }) => {
+    .action(async (opts: { timeout: string }, cmd: Command) => {
       try {
-        await waitForPending(host, opts.timeout)
+        // The program has its own --timeout, and commander gives it the value even when it follows "auth wait".
+        const given = cmd.getOptionValueSourceWithGlobals('timeout') === 'cli'
+        await waitForPending(host, given ? String(cmd.optsWithGlobals().timeout) : opts.timeout)
       } catch (err) {
         console.error(chalk.red(`✗ ${(err as Error).message}`))
         process.exit(err instanceof TierConfigError ? 3 : Math.max(2, exitCodeFor(err)))

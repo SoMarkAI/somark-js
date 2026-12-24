@@ -5,6 +5,10 @@ import { SoMarkWarning, collectApiWarnings } from './warnings.js'
 export type { SoMarkWarning } from './warnings.js'
 
 export interface ExtractConfig {
+  /** Turn sideways or upside-down pages upright before parsing. Off unless set. */
+  enablePageRotate?: boolean
+  /** Character-level coordinates (`chars`) in the JSON output. Off unless set. */
+  enableWordTracing?: boolean
   enableTextCrossPage?: boolean
   enableTableCrossPage?: boolean
   enableTitleLevelRecognition?: boolean
