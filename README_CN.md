@@ -20,11 +20,13 @@ npm install somark-js
 somark login                    # 在浏览器里授权
 somark login --region global    # 指定站点：cn（国内站 somark.cn）或 global（海外站 somark.ai）
 somark login --api-key sk-...   # 改为导入已有的 API Key
+somark login --url <私有化部署地址> --api-key <key>   # 使用私有化部署
+somark use api                  # 或 oxr（OXR Free API）、private（私有化部署）
 somark auth status
 somark logout
 ```
 
-`login` 会打开浏览器。你确认项目后，CLI 把这次会话存进系统凭据库（Windows 凭据管理器、macOS 钥匙串、Linux Secret Service），不写入任何文件。会话和 API Key 同时存在时，用配置时间更晚的那一种。`SOMARK_LANG=zh|en` 可指定语言，默认站点也随之决定。
+`login` 会打开浏览器。你确认项目后，CLI 把这次会话存进系统凭据库（Windows 凭据管理器、macOS 钥匙串、Linux Secret Service），不写入任何文件。会话和 API Key 同时存在时，用配置时间更晚的那一种。`SOMARK_LANG=zh|en` 可指定语言，默认站点也随之决定。`use` 在 `api`（SoMark API）、`oxr`（OXR Free API）、`private`（私有化部署）之间切换，`login` 会切回 `api`。`auth status` 查看当前服务是否可用。
 
 会话只属于 CLI。在代码里请传 Key：`new SoMark({ apiKey })`。
 
