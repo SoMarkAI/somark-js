@@ -41,7 +41,7 @@ function unfinishedTaskId(result: Record<string, unknown>): string | undefined {
   return UNFINISHED_STATUSES.has(status) ? taskId : undefined
 }
 
-/** The free tier's limits apply only when this request goes to the free tier. */
+/** The OXR Free API's limits apply only when this request goes there. */
 async function enforceOxrForHttp(http: HttpClient, files: string[]): Promise<void> {
   if (isOxrEndpoint(http.getBaseUrl())) await enforceOxrInputLimits(files)
 }
@@ -83,7 +83,7 @@ export class DocumentParser {
 
   private async parseOne(opts: Omit<ParseOptions, 'file' | 'fileList'> & { file: string }): Promise<ParseResponse> {
     this.checkApiKey()
-    const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig })
+    const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig, somarkApi: this._http.isSomarkApi() })
     const buffer = fs.readFileSync(opts.file)
     const fileName = path.basename(opts.file)
     const upload = { name: fileName, buffer, mimeType: 'application/octet-stream' }
@@ -120,7 +120,7 @@ export class DocumentParser {
 
   private async createOne(opts: Omit<ParseOptions, 'file' | 'fileList'> & { file: string }): Promise<Task> {
     this.checkApiKey()
-    const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig })
+    const data = buildParseData({ formats: opts.formats ?? ['md'], elementFormats: opts.elementFormats, extractConfig: opts.extractConfig, somarkApi: this._http.isSomarkApi() })
     const buffer = fs.readFileSync(opts.file)
     const fileName = path.basename(opts.file)
     const upload = { name: fileName, buffer, mimeType: 'application/octet-stream' }

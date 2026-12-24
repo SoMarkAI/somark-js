@@ -1,6 +1,7 @@
 import { reasonHint } from './auth/credential-choice.js'
 import { SessionExpiredError } from './auth/errors.js'
 import { messageOf, reasonOf } from './auth/request.js'
+import { isOfficialApiHost, isOxrEndpoint } from './config.js'
 import { raiseForCode, APIError, ConnectionError, CredentialRejectedError, RequestTimeoutError } from './errors.js'
 
 const RETRY_CODES = new Set([1101, 1124])
@@ -66,6 +67,11 @@ export class HttpClient {
 
   hasSession(): boolean {
     return this.session !== undefined
+  }
+
+  /** The official API or the OXR Free API. A login is only ever sent to the official API, whatever its host. */
+  isSomarkApi(): boolean {
+    return this.hasSession() || isOfficialApiHost(this.baseUrl) || isOxrEndpoint(this.baseUrl)
   }
 
   get timeoutSeconds(): number {

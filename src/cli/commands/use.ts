@@ -11,7 +11,7 @@ function warnHeldEnv(): void {
   const names = heldEnvNames()
   if (names.length === 0) return
   console.log(tr(
-    `这些环境变量里原来的值已停用，修改或删除后才会重新生效：${names.join(', ')}`,
+    `已忽略以下环境变量的原值：${names.join(', ')}。如需继续使用，请更新其值。`,
     `The previous values of these environment variables are now ignored. Change or unset them to use them again: ${names.join(', ')}`,
   ))
 }

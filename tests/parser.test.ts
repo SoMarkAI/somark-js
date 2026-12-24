@@ -12,6 +12,7 @@ function createMockHttp(apiKey: string | undefined, baseUrl = 'https://somark.cn
   return {
     getApiKey: () => apiKey,
     hasSession: () => false,
+    isSomarkApi: () => true,
     getBaseUrl: () => baseUrl,
     getRequestBlocked: () => undefined,
     getPrivateBaseUrl: () => undefined,
@@ -358,5 +359,39 @@ describe('DocumentParser', () => {
     const parser = new DocumentParser(http)
     await expect(parser.parse({ file: [existing, missing] })).rejects.toThrow(InvalidParamError)
     expect(http.post).not.toHaveBeenCalled()
+  })
+})
+
+describe('word tracing', () => {
+  it('is sent only when on, and turns on the json output', () => {
+    const off = buildParseData({ formats: ['md'], extractConfig: { enableWordTracing: false, keepHeaderFooter: false } })
+    expect(off.output_formats).toEqual(['markdown'])
+    expect(JSON.parse(off.feature_config as string)).not.toHaveProperty('enable_word_tracing')
+
+    const on = buildParseData({ formats: ['md'], extractConfig: { enableWordTracing: true } })
+    expect(on.output_formats).toEqual(['markdown', 'json'])
+    expect(JSON.parse(on.feature_config as string)).toEqual({ enable_word_tracing: true })
+  })
+})
+
+describe('page rotation', () => {
+  const rotate = (data: ReturnType<typeof buildParseData>) =>
+    data.feature_config ? JSON.parse(data.feature_config as string).enable_page_rotate : undefined
+
+  it('is explicitly off for SoMark, and left out for a private deployment unless chosen', () => {
+    expect(rotate(buildParseData({ somarkApi: true }))).toBe(false)
+    expect(rotate(buildParseData({ somarkApi: true, extractConfig: { enablePageRotate: true } }))).toBe(true)
+    expect(buildParseData({}).feature_config).toBeUndefined()
+    expect(rotate(buildParseData({ extractConfig: { keepHeaderFooter: true } }))).toBeUndefined()
+    expect(rotate(buildParseData({ extractConfig: { enablePageRotate: true } }))).toBe(true)
+  })
+
+  it('tells SoMark from a private deployment by the address or the login', () => {
+    const http = (baseUrl: string, session?: object) =>
+      new HttpClient({ apiKey: 'k', baseUrl, timeout: 1, maxRetries: 0, session } as ConstructorParameters<typeof HttpClient>[0])
+    expect(http('https://somark.cn/api/v1').isSomarkApi()).toBe(true)
+    expect(http('https://free-oxr.somark.ai/api/v1/').isSomarkApi()).toBe(true)
+    expect(http('https://their-host/api/v1').isSomarkApi()).toBe(false)
+    expect(http('https://their-host/api/v1', {}).isSomarkApi()).toBe(true)
   })
 })

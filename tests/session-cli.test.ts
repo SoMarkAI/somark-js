@@ -190,7 +190,7 @@ describe('CLI with a browser session', () => {
     vi.stubEnv('SOMARK_API_KEY', 'sk-1234567890')
     answerLogin()
     await run('login', '--region', 'cn', '--no-open')
-    expect(out.join('\n')).toContain('本机还留着 API Key（sk-1...7890）')
+    expect(out.join('\n')).toContain('本机已配置的 API Key（sk-1...7890）不会被使用')
     await run('auth', 'status', '--output', 'json')
     expect(JSON.parse(out[out.length - 1])).toMatchObject({ logged_in: true, credential: 'session', project_id: 'prj_9' })
 
@@ -201,10 +201,13 @@ describe('CLI with a browser session', () => {
   })
 
   it('imports an API key without the browser', async () => {
-    await run('login', '--region', 'ai', '--api-key', 'sk-imported')
+    await run('login', '--region', 'global', '--api-key', 'sk-imported')
     expect(requests).toHaveLength(0)
     expect(config()).toBe('api_key = "sk-imported"\nbase_url = "https://somark.ai/api/v1"\n')
-    await expect(run('login', '--region', 'ai', '--api-key', 'nope')).rejects.toThrow('exit 1')
+    // The site's name in earlier versions.
+    await run('login', '--region', 'ai', '--api-key', 'sk-imported')
+    expect(config()).toBe('api_key = "sk-imported"\nbase_url = "https://somark.ai/api/v1"\n')
+    await expect(run('login', '--region', 'global', '--api-key', 'nope')).rejects.toThrow('exit 1')
   })
 
   it('rejects a backwards date range before sending anything', async () => {

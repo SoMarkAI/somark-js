@@ -37,16 +37,16 @@ export function requestNotice(app: AuthApp, { use, session, key }: Credentials):
   const masked = maskKey(key.value)
   if (use === 'session') {
     return tr(
-      `使用应用授权 · ${app.displayName.zh} · 项目 ${session.projectName}\n` +
-        `本机另有 API Key（${masked}），配置更早，本次未使用。`,
+      `本次使用 ${app.displayName.zh} 应用授权，项目为「${session.projectName}」。\n` +
+        `API Key（${masked}）配置时间较早，未使用。`,
       `Using application authorization · ${app.displayName.en} · project ${session.projectName}\n` +
         `An older API key (${masked}) is present and was not used.`,
     )
   }
   return tr(
-    `使用 API Key（${masked}）。用量记在这个 API Key 的项目。\n` +
-      `本机另有应用授权（项目 ${session.projectName}），配置更早，本次未使用。\n` +
-      `要改回应用授权，${app.loginAgain.zh}。`,
+    `本次使用 API Key（${masked}），用量计入该密钥所属项目。\n` +
+      `项目「${session.projectName}」的应用授权配置时间较早，未使用。\n` +
+      `如需改用应用授权，${app.loginAgain.zh}。`,
     `Using API key (${masked}). Usage is attributed to the API key's project.\n` +
       `An older application authorization (project ${session.projectName}) is present and was not used.\n` +
       `To switch back: ${app.loginAgain.en}`,
@@ -57,10 +57,10 @@ export function requestNotice(app: AuthApp, { use, session, key }: Credentials):
 export function loginNotice(app: AuthApp, session: Session, key: ApiKey): string {
   const masked = maskKey(key.value)
   return tr(
-    '已使用本次登录的应用授权。\n' +
+    `当前使用「${app.displayName.zh}」应用授权，用量计入所选项目。\n` +
       `项目：${session.projectName}（${session.projectId}）\n` +
-      `本机还留着 API Key（${masked}），这次不会用它。之后的解析会计到「${app.displayName.zh}」，不会计到 API Key。\n` +
-      '要改回 API Key，请重新配置它（修改环境变量 SOMARK_API_KEY，或写入配置文件）。配置时间更新后，Key 会重新优先。',
+      `本机已配置的 API Key（${masked}）不会被使用。\n` +
+      '如需改用 API Key，请重新配置（更新环境变量 SOMARK_API_KEY 或配置文件）。两种凭据同时存在时，以配置时间较晚的为准。',
     'Using the application authorization from this login.\n' +
       `Project: ${session.projectName} (${session.projectId})\n` +
       `An API key (${masked}) is still on this machine and will not be used.\n` +
@@ -73,7 +73,7 @@ export function loginNotice(app: AuthApp, session: Session, key: ApiKey): string
 /** The session token goes only to the API origin the login returned. */
 export function sessionBlockedNotice(session: Session, target: string): string {
   return tr(
-    `应用授权只发往登录时的地址 ${session.baseUrl}，这次请求（${target}）不会带上它`,
+    `应用授权仅用于登录时的地址 ${session.baseUrl}，本次请求（${target}）未使用应用授权。`,
     `The application authorization is only sent to ${session.baseUrl}; this request (${target}) will not carry it.`,
   )
 }
@@ -98,7 +98,7 @@ export function statusLines({ use, session, key }: Credentials): string[] {
   const state = (active: boolean): string => (active ? tr('使用中', 'in use') : tr('未使用', 'unused'))
   if (session && key) {
     const name = use === 'session' ? tr('应用授权', 'application authorization') : 'API Key'
-    lines.push(tr(`当前请求会使用：${name}`, `This command will use: ${name}`))
+    lines.push(tr(`当前请求使用：${name}`, `This command will use: ${name}`))
   }
   if (session) {
     const at = stamp(session.configuredAt)
@@ -126,15 +126,15 @@ export function statusLines({ use, session, key }: Credentials): string[] {
 
 const REASON_HINTS: Record<string, { zh: string; en: string }> = {
   key_without_project: {
-    zh: '这个 API Key 还没有绑定项目，请到工作台为它选择项目后重试',
+    zh: 'API Key 尚未绑定项目。请在工作台为该密钥绑定项目后重试',
     en: 'This API key is not bound to a project. Choose a project for it in the workbench, then retry.',
   },
   project_unavailable: {
-    zh: '凭证所属的项目已不可用（可能已删除），请换一个 Key，或重新登录并选择项目',
+    zh: '当前凭据所属项目不可用。请更换 API Key，或重新登录并选择可用项目',
     en: "The credential's project is no longer available. Use another key, or log in again and choose a project.",
   },
   multiple_credentials: {
-    zh: '一次请求只能使用一种凭证（API Key 或应用授权）',
+    zh: '请求包含多种凭据。请仅使用 API Key 或应用授权中的一种',
     en: 'A request can carry only one credential (API key or application authorization).',
   },
 }

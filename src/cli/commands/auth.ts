@@ -21,7 +21,7 @@ export function registerAuthCommands(program: Command): void {
   program.command('logout').description('Revoke the login and clear base_url and api_key from the config file').action(logout)
 }
 
-/** Readiness of the active tier. The free tier is always ready. */
+/** Readiness of the active tier. The OXR Free API is always ready. */
 async function showStatus(opts: { output: string }, cmd: Command): Promise<void> {
   const cfg = resolveConfig()
   const mode = cfg.activeMode || 'api'
@@ -79,7 +79,7 @@ async function logout(): Promise<void> {
   clearConfig('api_key', 'base_url', ...LEGACY_TIER_KEYS)
   console.log(
     chalk.green(
-      `✓ ${tr('已退出，配置文件里的 base_url 和 api_key 已清除', 'Logged out; base_url and api_key were cleared from the config file')}`,
+      `✓ ${tr('已退出登录，并清除配置文件中的 base_url 和 api_key', 'Logged out; base_url and api_key were cleared from the config file')}`,
     ),
   )
 }
@@ -89,13 +89,13 @@ export async function endSavedSession(): Promise<boolean> {
   const { hadSession, revoked, removed } = await cliSessions().logout()
   if (hadSession && !revoked) {
     console.log(
-      tr('服务端撤销未确认，请到工作台撤销', 'Server-side revocation was not confirmed. Revoke it in the workbench.'),
+      tr('无法确认服务端是否已撤销授权。请在工作台检查授权状态，必要时手动撤销', 'Server-side revocation was not confirmed. Revoke it in the workbench.'),
     )
   }
   if (!removed) {
     console.log(
       tr(
-        '本机凭据库里的会话记录没能删除，CLI 之后不会再使用它',
+        '无法删除系统凭据库中的登录记录。已停用该记录',
         'The session could not be removed from the system credential store. The CLI will not use it again.',
       ),
     )

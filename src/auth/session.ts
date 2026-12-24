@@ -4,6 +4,7 @@ import type { SessionDraft } from './browser-auth.js'
 import { SessionStoreError } from './errors.js'
 import { tr } from './locale.js'
 import { asRecord } from './request.js'
+import { siteFromStored, storedSite } from './sites.js'
 
 export interface Session {
   site: string
@@ -59,7 +60,7 @@ export function sessionFromDraft(draft: SessionDraft, site: string, clientId: st
 // Compact, and without escaping non-ASCII text: Windows limits one credential to about 1280 characters.
 export function dumpSession(session: Session): string {
   return JSON.stringify({
-    site: session.site,
+    site: storedSite(session.site),
     client_id: session.clientId,
     session_id: session.sessionId,
     account_label: session.accountLabel,
@@ -87,8 +88,9 @@ export function loadSession(raw: string): Session | undefined {
   const number = (key: string): number | undefined =>
     typeof payload[key] === 'number' && Number.isFinite(payload[key]) ? (payload[key] as number) : undefined
 
+  const site = text('site')
   const session = {
-    site: text('site'),
+    site: site === undefined ? undefined : siteFromStored(site),
     clientId: text('client_id'),
     sessionId: number('session_id'),
     accountLabel: text('account_label'),
@@ -173,5 +175,5 @@ export class SessionStore {
 }
 
 function entryUser(site: string, clientId: string): string {
-  return `${site}:${clientId}`
+  return `${storedSite(site)}:${clientId}`
 }
