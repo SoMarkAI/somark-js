@@ -21,7 +21,7 @@ function isDate(value: string): boolean {
 function dateProblem(start?: string, end?: string): string | undefined {
   for (const value of [start, end]) {
     if (value && !isDate(value)) {
-      return tr(`日期必须是存在的 YYYY-MM-DD：${value}`, `Dates must be real YYYY-MM-DD dates: ${value}`)
+      return tr(`日期无效：${value}。请按 YYYY-MM-DD 格式输入有效日期`, `Dates must be real YYYY-MM-DD dates: ${value}`)
     }
   }
   if (start && end && start > end) {

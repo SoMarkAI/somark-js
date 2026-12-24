@@ -1,7 +1,7 @@
 /**
  * The connector modes' three tiers. Every tier needs the official login first; the tier only decides where requests go.
  *   api      the official API the login returned, with the session token
- *   oxr      the free tier of the login's site (10 MB / 20 pages / 8 formats), without a credential
+ *   oxr      the OXR Free API of the login's site (10 MB / 20 pages / 8 formats), without a credential
  *   private  the address the user set with `use private --url`, without a credential
  * There is no API key anywhere: no option, no environment variable, no config value.
  */
@@ -20,12 +20,12 @@ export const TIERS = ['api', 'oxr', 'private'] as const satisfies readonly Tier[
 export const DEFAULT_TIER: Tier = 'api'
 
 /**
- * Whether free-tier requests carry the session token. False while the free tier is anonymous. Set it to true
+ * Whether requests to the OXR Free API carry the session token. False while it is anonymous. Set it to true
  * once the backend accepts the official session on free-oxr.
  */
 export const OXR_ACCEPTS_SESSION = false
 
-/** What to suggest when a file is over the free tier's limits. */
+/** What to suggest when a file is over the OXR Free API's limits. */
 export function oxrLimitHint(host: ConnectorHost): string {
   return `Switch tiers only if the user asks: ${host.command} use api`
 }
@@ -93,7 +93,7 @@ export function checkPrivateUrl(host: ConnectorHost, value: string): PrivateUrl 
   }
   const normalized = stripSlashes(url.href)
   if (isOxrEndpoint(normalized)) {
-    throw new TierConfigError(tr(`这是 SoMark 免费档的地址，请运行：${host.command} use oxr`, `This is the SoMark free tier. Run: ${host.command} use oxr`))
+    throw new TierConfigError(tr(`这是 SoMark 免费档的地址，请运行：${host.command} use oxr`, `This is the OXR Free API. Run: ${host.command} use oxr`))
   }
   if (isOfficialHostName(normalized)) {
     throw new TierConfigError(tr(`这是 SoMark 官网的地址，请运行：${host.command} use api`, `This is the official SoMark API. Run: ${host.command} use api`))
@@ -141,7 +141,7 @@ export function setTier(file: StateFile, tier: Tier, privateBaseUrl?: string): v
 export function tierLabel(tier: Tier): string {
   switch (tier) {
     case 'oxr':
-      return tr('免费档（oxr）', 'free tier (oxr)')
+      return tr('免费档（oxr）', 'OXR Free API (oxr)')
     case 'private':
       return tr('私有化档（private）', 'private tier (private)')
     default:

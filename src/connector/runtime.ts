@@ -31,8 +31,8 @@ export async function requireSession(sessions: SessionManager): Promise<Session>
 }
 
 /**
- * A client for the current tier. The session token goes only to the official API the login returned; the free
- * tier and a private deployment get no credential. One notice line goes to stderr: stdout carries the result.
+ * A client for the current tier. The session token goes only to the official API the login returned; the
+ * OXR Free API and a private deployment get no credential. One notice line goes to stderr: stdout carries the result.
  */
 export async function makeClient(host: ConnectorHost, cmd: Command, purpose: Purpose): Promise<ConnectorClient> {
   const sessions = hostSessions(host)
@@ -42,7 +42,7 @@ export async function makeClient(host: ConnectorHost, cmd: Command, purpose: Pur
     destination = { tier: 'api', baseUrl: session.baseUrl, host: hostOf(session.baseUrl), sendSession: true }
     console.error(tr(
       '当前是免费档，免费档不消耗账户余额。下面是 SoMark 账户的余额和用量。',
-      'The free tier is in use and does not draw on the account. Below are the SoMark account balance and usage.',
+      'The OXR Free API is in use and does not draw on the account. Below are the SoMark account balance and usage.',
     ))
   }
   console.error(`[${host.command}] ${tierLabel(destination.tier)} · ${destination.host}`)

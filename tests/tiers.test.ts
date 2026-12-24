@@ -166,7 +166,7 @@ async function status(): Promise<Record<string, unknown>> {
   return JSON.parse(out[out.length - 1])
 }
 
-describe('free-tier limits', () => {
+describe('OXR Free API limits', () => {
   it('counts PDF pages, and nothing it cannot read', async () => {
     const { pdfPageCount } = await import('../src/config')
     for (const pages of [1, 20, 21]) expect(await pdfPageCount(file(`p${pages}.pdf`, pdf(pages)))).toBe(pages)
@@ -210,7 +210,7 @@ describe('the SDK on each tier', () => {
     expect(requests).toEqual([])
   })
 
-  it('sends the free tier no credential, after checking its limits', async () => {
+  it('sends the OXR Free API no credential, after checking its limits', async () => {
     writeConfig(`base_url = "${OXR}"\napi_key = "sk-official"\n`)
     vi.stubEnv('SOMARK_API_KEY', 'sk-env')
     const { SoMark } = await import('../src/client')
@@ -271,7 +271,7 @@ describe('somark login --url', () => {
     expect(await status()).toMatchObject({ logged_in: true, method: 'private', credential: 'private' })
   })
 
-  it('switches to the free tier without a key', async () => {
+  it('switches to the OXR Free API without a key', async () => {
     await run('login', '--url', OXR)
     expect(out).toContain('active_mode=oxr')
     expect(readConfig()).toBe(`base_url = "${OXR}"\n`)
@@ -304,7 +304,7 @@ describe('somark use', () => {
   it('replaces the pair, so the file keeps one base_url and one api_key', async () => {
     writeConfig('api_key = "sk-official"\nbase_url = "https://somark.ai/api/v1"\nactive_mode = "auto"\nprivate_base_url = "https://old.example/api/v1"\n')
     await run('use', 'oxr')
-    // Delete, then write: the official address and key go together, and the free tier follows the site (.ai).
+    // Delete, then write: the official address and key go together, and the OXR Free API follows the site (.ai).
     expect(readConfig()).toBe('base_url = "https://free-oxr.somark.ai/api/v1"\n')
     await expect(run('use', 'api')).rejects.toThrow('exit 1')
     expect(err.pop()).toContain('somark login')
@@ -331,7 +331,7 @@ describe('somark use', () => {
     expect(err.pop()).toContain('login --url')
   })
 
-  it('clears the login when leaving the free tier, and does not keep the key that was already set', async () => {
+  it('clears the login when leaving the OXR Free API, and does not keep the key that was already set', async () => {
     signIn()
     await run('use', 'oxr')
     await expect(run('use', 'api')).rejects.toThrow('exit 1')
@@ -346,7 +346,7 @@ describe('somark use', () => {
     expect(resolveConfig().apiKey).toBeUndefined()
   })
 
-  it('keeps a session away from the free tier', async () => {
+  it('keeps a session away from the OXR Free API', async () => {
     signIn()
     await run('use', 'oxr')
     expect(await status()).toMatchObject({ logged_in: true, method: 'oxr', credential: 'oxr', project_id: null })
@@ -357,7 +357,7 @@ describe('somark use', () => {
   })
 })
 
-describe('somark parse on the free tier', () => {
+describe('somark parse on the OXR Free API', () => {
   it('checks the limits before sending anything', async () => {
     writeConfig(`base_url = "${OXR}"\n`)
     await expect(run('parse', file('a.docx', 'PK'))).rejects.toThrow('exit 1')
@@ -377,7 +377,7 @@ describe('somark parse on the free tier', () => {
     expect(requests).toEqual([])
   })
 
-  it('lets an explicit private address skip the free tier format ban', async () => {
+  it('lets an explicit private address skip the OXR Free API format ban', async () => {
     writeConfig(`base_url = "${OXR}"\n`)
     await run('--base-url', PRIVATE, 'parse', file('a.docx', 'PK'))
     expect(requests[0].url).toBe(`${PRIVATE}/parse/sync`)
@@ -397,7 +397,7 @@ describe('somark auth status and logout', () => {
     expect(process.exitCode).toBe(0)
 
     await run('logout')
-    expect(out.join('\n')).toContain('已退出，配置文件里的 base_url 和 api_key 已清除')
+    expect(out.join('\n')).toContain('已退出登录，并清除配置文件中的 base_url 和 api_key')
     const after = await status()
     expect(after).toMatchObject({ logged_in: false, active_mode: 'api' })
     expect(process.exitCode).toBe(1)

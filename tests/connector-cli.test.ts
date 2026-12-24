@@ -384,7 +384,7 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
     })
   })
 
-  describe('free tier', () => {
+  describe('OXR Free API', () => {
     it('switches with the login kept, and parses on free-oxr without a credential', async () => {
       signIn()
       await run('use', 'oxr')
@@ -399,16 +399,18 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
       expect(lastJson()).toMatchObject({ authorized: true, tier: 'oxr', host: 'free-oxr.somark.cn', sends_login: false })
     })
 
-    it('uses the free tier of the login site', async () => {
+    it('uses the OXR Free API of the login site, also for a login that says ai', async () => {
       signIn(session({ site: 'ai', baseUrl: 'https://somark.ai/api/v1' }), 'oxr')
       mocks.entries.set(`${service}/ai:${CLIENT_ID}`, mocks.entries.get(ENTRY)!)
       writeConfig({ sessions: { [CLIENT_ID]: 'ai' } })
       answer = parsed
       await run('parse', file('a.png', 'png'))
       expect(sent(0).url).toBe('https://free-oxr.somark.ai/api/v1/parse/sync')
+      await run('status', '--json')
+      expect(lastJson()).toMatchObject({ authorized: true, site: 'global' })
     })
 
-    it('refuses a format the free tier does not take, and does not switch tiers', async () => {
+    it('refuses a format the OXR Free API does not take, and does not switch tiers', async () => {
       signIn(session(), 'oxr')
       await expect(run('parse', file('a.docx', 'x'))).rejects.toThrow('exit 1')
       expect(requests).toHaveLength(0)

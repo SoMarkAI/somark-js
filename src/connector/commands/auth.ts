@@ -126,11 +126,11 @@ async function logout(host: ConnectorHost): Promise<void> {
   }
   console.log(chalk.green(`✓ ${tr('已退出 SoMark 登录。档位设置保留，重新登录后继续使用', 'Logged out of SoMark. The tier setting stays for the next login')}`))
   if (!revoked) {
-    console.log(tr('服务端撤销未确认，请到工作台撤销', 'Server-side revocation was not confirmed. Revoke it in the workbench.'))
+    console.log(tr('无法确认服务端是否已撤销授权。请在工作台检查授权状态，必要时手动撤销', 'Server-side revocation was not confirmed. Revoke it in the workbench.'))
   }
   if (!removed) {
     console.log(tr(
-      '本机凭据库里的会话记录没能删除，CLI 之后不会再使用它',
+      '无法删除系统凭据库中的登录记录。已停用该记录',
       'The session could not be removed from the system credential store. The CLI will not use it again.',
     ))
   }

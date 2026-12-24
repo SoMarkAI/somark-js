@@ -42,11 +42,11 @@ function unfinishedTaskId(result: Record<string, unknown>): string | undefined {
 }
 
 export interface DocumentParserOptions {
-  /** What to suggest when a file is over the free tier's limits. Defaults to the somark CLI's own advice. */
+  /** What to suggest when a file is over the OXR Free API's limits. Defaults to the somark CLI's own advice. */
   oxrLimitHint?: string
 }
 
-/** The free tier's limits apply only when this request goes to the free tier. */
+/** The OXR Free API's limits apply only when this request goes there. */
 async function enforceOxrForHttp(http: HttpClient, files: string[], hint: string | undefined): Promise<void> {
   if (isOxrEndpoint(http.getBaseUrl())) await enforceOxrInputLimits(files, hint)
 }

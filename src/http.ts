@@ -91,17 +91,17 @@ export class HttpClient {
     return this.requestBlocked
   }
 
-  /** The official API or the OXR Free API. A login is only ever sent to the official API, whatever its host. */
-  isSomarkApi(): boolean {
-    return this.hasSession() || isOfficialApiHost(this.baseUrl) || isOxrEndpoint(this.baseUrl)
-  }
-
   getActiveMode(): string | undefined {
     return this.activeMode
   }
 
   hasSession(): boolean {
     return this.session !== undefined
+  }
+
+  /** The official API or the OXR Free API. A login is only ever sent to the official API, whatever its host. */
+  isSomarkApi(): boolean {
+    return this.hasSession() || isOfficialApiHost(this.baseUrl) || isOxrEndpoint(this.baseUrl)
   }
 
   get timeoutSeconds(): number {

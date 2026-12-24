@@ -31,9 +31,9 @@ async function runChecks(host: ConnectorHost): Promise<void> {
 
   try {
     await import('@hyzyla/pdfium')
-    console.log(chalk.green(`✓ ${tr('PDF 页数检查可用（免费档需要）', 'PDF page counting available (needed by the free tier)')}`))
+    console.log(chalk.green(`✓ ${tr('PDF 页数检查可用（免费档需要）', 'PDF page counting available (needed by the OXR Free API)')}`))
   } catch {
-    printWarning(tr('@hyzyla/pdfium 不可用，免费档无法检查 PDF 页数', '@hyzyla/pdfium is unavailable: the free tier cannot count PDF pages'))
+    printWarning(tr('@hyzyla/pdfium 不可用，免费档无法检查 PDF 页数', '@hyzyla/pdfium is unavailable: PDF pages cannot be counted for the OXR Free API'))
   }
 
   try {

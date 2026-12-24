@@ -89,7 +89,7 @@ async function use(connector: ConnectorHost, requested: string | undefined, url:
   if (tier === 'oxr') {
     console.log(tr(
       '免费档限制：单个文件不超过 10 MB、20 页，仅支持 PDF 和常见图片（png、jpg、jpeg、bmp、tif、tiff、webp）。',
-      'Free tier limits: up to 10 MB and 20 pages per file; PDF and images only (png, jpg, jpeg, bmp, tif, tiff, webp).',
+      'OXR Free API limits: up to 10 MB and 20 pages per file; PDF and images only (png, jpg, jpeg, bmp, tif, tiff, webp).',
     ))
   }
 }

@@ -98,7 +98,7 @@ describe('HttpClient', () => {
     vi.unstubAllEnvs()
     expect(error).toBeInstanceOf(CredentialRejectedError)
     expect(error).toMatchObject({ statusCode: 403, reason: 'project_unavailable' })
-    expect((error as Error).message).toContain('凭证所属的项目已不可用')
+    expect((error as Error).message).toContain('当前凭据所属项目不可用')
     expect(session.recover).not.toHaveBeenCalled()
   })
 

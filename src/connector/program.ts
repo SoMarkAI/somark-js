@@ -25,7 +25,7 @@ export function buildConnectorProgram(host: ConnectorHost): Command {
     .name(command)
     .description(
       `SoMark document parsing for ${host.runner}. Log in once in the browser, then parse on the official ` +
-        'tier (api), the free tier (oxr) or your private deployment (private).',
+        'tier (api), the OXR Free API (oxr) or your private deployment (private).',
     )
     .version(pkg.version)
     .helpOption('-h, --help', 'display help for command')

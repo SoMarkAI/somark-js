@@ -12,7 +12,7 @@ import { withLock } from '../src/auth/lock'
 import type { PostJson, Reply } from '../src/auth/request'
 import { dumpSession, loadSession, nowSeconds, sessionExpiry, SessionStore, type Session } from '../src/auth/session'
 import { SessionManager } from '../src/auth/session-manager'
-import { isOfficialApiUrl, isTrustedVerificationUri, resolveAuthOrigin, sameOrigin } from '../src/auth/sites'
+import { isOfficialApiUrl, isTrustedVerificationUri, normalizeSite, resolveAuthOrigin, sameOrigin, siteForUrl } from '../src/auth/sites'
 
 const APP: AuthApp = {
   service: 'test-app',
@@ -158,7 +158,7 @@ describe('browser authorization', () => {
   })
 
   it.each([
-    [refused(403, 'access_denied'), '授权被取消，请重新登录'],
+    [refused(403, 'access_denied'), '授权已取消，请重新登录'],
     [refused(410, 'expired_token'), '授权已过期，请重新登录'],
     [refused(409, 'consumed'), '授权已失效，请重新登录'],
     [refused(404, 'not_found'), '授权请求无效，请重新登录'],
@@ -189,7 +189,7 @@ describe('browser authorization', () => {
     const controller = new AbortController()
     const waiting = waitForApproval(pending, { post: async () => ok({ status: 'pending' }), signal: controller.signal })
     controller.abort()
-    await expect(waiting).rejects.toThrow('授权被取消')
+    await expect(waiting).rejects.toThrow('授权已取消')
   })
 })
 
@@ -209,7 +209,16 @@ describe('sites', () => {
       expect(() => resolveAuthOrigin('cn')).toThrow(BrowserAuthError)
     }
     vi.stubEnv('SOMARK_AUTH_ORIGIN', '')
-    expect(resolveAuthOrigin('ai')).toBe('https://somark.ai')
+    expect(resolveAuthOrigin('global')).toBe('https://somark.ai')
+  })
+
+  it('names the sites cn and global, and still takes ai', () => {
+    expect(normalizeSite('global')).toBe('global')
+    expect(normalizeSite(' AI ')).toBe('global')
+    expect(normalizeSite('cn')).toBe('cn')
+    expect(normalizeSite('us')).toBeUndefined()
+    expect(siteForUrl('https://sit.somark.ai/api/v1')).toBe('global')
+    expect(siteForUrl('https://somark.cn')).toBe('cn')
   })
 
   it('recognizes only official https hosts', () => {
@@ -385,10 +394,30 @@ describe('SessionManager', () => {
   })
 
   it('revokes a session of the other site even when the ids match', async () => {
-    save(session({ site: 'ai', sessionId: DRAFT.sessionId }))
+    save(session({ site: 'global', sessionId: DRAFT.sessionId }))
     const { post, calls } = script(ok({}))
     await manager(post).complete(DRAFT, 'cn')
     expect(calls.map(call => call.url)).toEqual(['https://somark.ai/api/v2/integration_auth/revoke'])
+  })
+
+  it('goes on with a login that an earlier version saved under ai', async () => {
+    const raw = JSON.stringify({ ...JSON.parse(dumpSession(session({ baseUrl: 'https://somark.ai/api/v1' }))), site: 'ai' })
+    keyring.setPassword('test-app', 'ai:test-cli', raw)
+    manager().state.update(state => {
+      state.sessions = { 'test-cli': 'ai' }
+    })
+    expect((await manager().load())?.site).toBe('global')
+    const { post, calls } = script(ok({}))
+    expect(await manager(post).logout()).toEqual({ hadSession: true, revoked: true, removed: true })
+    expect(calls.map(call => call.url)).toEqual(['https://somark.ai/api/v2/integration_auth/revoke'])
+    expect(keyring.getPassword('test-app', 'ai:test-cli')).toBeFalsy()
+  })
+
+  it('writes the global site the way earlier versions read it', async () => {
+    await manager().complete({ ...DRAFT, baseUrl: 'https://somark.ai/api/v1' }, 'global')
+    expect(manager().state.read().sessions).toEqual({ 'test-cli': 'ai' })
+    expect(JSON.parse(keyring.getPassword('test-app', 'ai:test-cli') ?? '{}').site).toBe('ai')
+    expect((await manager().load())?.site).toBe('global')
   })
 
   it('makes a device id once and keeps it', () => {
@@ -535,7 +564,7 @@ describe('credential choice', () => {
     const mine = session({ configuredAt: 100 })
     const newer = chooseCredential(mine, key(200))
     expect(newer.use).toBe('api_key')
-    expect(requestNotice(APP, newer)).toContain('本机另有应用授权（项目 项目）')
+    expect(requestNotice(APP, newer)).toContain('项目「项目」的应用授权配置时间较早，未使用')
     const older = chooseCredential(mine, key(100))
     expect(older.use).toBe('session')
     expect(requestNotice(APP, older)).toContain('sk-1...7890')

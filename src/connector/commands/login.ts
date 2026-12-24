@@ -25,14 +25,14 @@ export function registerLoginCommand(program: Command, host: ConnectorHost): voi
   program
     .command('login')
     .description('Log in to SoMark in the browser. Every tier needs this login')
-    .option('--region <site>', 'Official site: cn (default) or ai')
+    .option('--region <site>', 'Official site: cn (somark.cn, mainland China; default) or global (somark.ai, outside mainland China)')
     .option('--no-open', "Don't open the authorization page")
     .option('--no-wait', `Print the link and code, then return. Finish with: ${command} auth wait`)
     .option('--force', 'Log in again even when already logged in (for example, to choose another project)')
     .option('--device-label <name>', "Name shown in the authorization list. Defaults to this machine's name")
     .addHelpText('after', examples(
       `${command} login`,
-      `${command} login --region ai`,
+      `${command} login --region global`,
       `${command} login --no-wait   # then: ${command} auth wait --timeout 5m`,
       `${command} login --force`,
     ))
@@ -166,7 +166,7 @@ async function finish(
   printSession(sessions, session)
   if (!previousRevoked) {
     console.log(tr(
-      '上一条应用授权未能在服务端撤销，请到工作台撤销',
+      '无法确认原应用授权是否已撤销。请在工作台检查并撤销原授权',
       'The previous application authorization could not be revoked on the server. Revoke it in the workbench.',
     ))
   }
@@ -182,9 +182,9 @@ function printSession(sessions: SessionManager, session: Session): void {
 
 /** The connector platforms serve Chinese users first: the China site unless --region or the current login says otherwise. */
 function resolveSite(region: string | undefined, current: string | undefined): Site {
-  if (!region?.trim()) return current === 'ai' ? 'ai' : 'cn'
+  if (!region?.trim()) return current === 'global' ? 'global' : 'cn'
   const site = normalizeSite(region)
-  if (!site) throw new TierConfigError('Invalid region. Use --region cn or --region ai')
+  if (!site) throw new TierConfigError('Invalid region. Use --region cn or --region global')
   return site
 }
 
