@@ -3,7 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AuthApp } from '../src/auth/app'
-import { startAuthorization, waitForApproval, type SessionDraft } from '../src/auth/browser-auth'
+import { PendingAuthorization, startAuthorization, waitForApproval, type SessionDraft } from '../src/auth/browser-auth'
 import { chooseCredential, requestNotice } from '../src/auth/credential-choice'
 import { cleanDeviceLabel, deviceLabel } from '../src/auth/device'
 import { AuthUnavailableError, BrowserAuthError, SessionExpiredError, SessionStoreError } from '../src/auth/errors'
@@ -532,6 +532,28 @@ describe('SessionManager', () => {
     state.markKey('env', 'sk-b', 400)
     expect(state.seenAt('env', 'sk-b', 500)).toBe(400)
     expect(fs.readFileSync(path.join(dir, 'test-app.json'), 'utf-8')).not.toContain('sk-')
+  })
+
+  it('keeps a --no-wait login in the credential store until it is finished', async () => {
+    const { post } = script(ok(CREATED))
+    const pending = await startAuthorization({ app: APP, origin: 'https://somark.cn', post })
+    await manager().savePending(pending)
+    expect(fs.existsSync(path.join(dir, 'test-app.json'))).toBe(false)
+    expect([...keyring.entries.values()].join('\n')).toContain('secret-device-code')
+
+    const restored = await manager().loadPending()
+    expect(restored?.verificationCode).toBe('ABCD-EFGH')
+    expect(restored?.tokenRequest()).toEqual({ client_id: 'test-cli', device_code: 'secret-device-code' })
+
+    await manager().clearPending()
+    expect(await manager().loadPending()).toBeUndefined()
+    expect(keyring.entries.size).toBe(0)
+  })
+
+  it('drops an expired --no-wait login', () => {
+    const expired = new PendingAuthorization(APP, 'https://somark.cn', 'https://somark.cn/a', 'C', 5, Date.now() - 1, 'd')
+    expect(PendingAuthorization.restore(APP, expired.serialize())).toBeUndefined()
+    expect(PendingAuthorization.restore(APP, 'not json')).toBeUndefined()
   })
 })
 

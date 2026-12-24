@@ -1,11 +1,10 @@
 import { Command } from 'commander'
 import chalk from 'chalk'
-import { SessionStoreError } from '../../auth/errors.js'
 import type { UsageBlock } from '../../models.js'
 import { tr } from '../../auth/locale.js'
-import { InvalidParamError, SoMarkError } from '../../errors.js'
+import { SoMarkError } from '../../errors.js'
+import { somarkContext, type CommandContext } from '../context.js'
 import { examples } from '../help.js'
-import { makeClient } from '../runtime.js'
 
 /** An authorization belongs to one project, but the balances it returns are the account's. */
 function accountScopeNote(): string {
@@ -46,7 +45,8 @@ function printProjects(block: UsageBlock): void {
   ))
 }
 
-export function registerUsageCommand(program: Command): void {
+export function registerUsageCommand(program: Command, ctx: CommandContext = somarkContext): void {
+  const name = ctx.command
   program
     .command('usage')
     .description('Query remaining account pages and per-project usage')
@@ -55,8 +55,8 @@ export function registerUsageCommand(program: Command): void {
     .option('--start-date <date>', 'Usage start date, YYYY-MM-DD. Omit to count all history')
     .option('--end-date <date>', 'Usage end date, YYYY-MM-DD. Omit to count through today')
     .addHelpText('after', examples(
-      'somark usage --format table',
-      'somark usage --project-id prj_60 --start-date 2026-11-11 --end-date 2026-12-10',
+      `${name} usage --format table`,
+      `${name} usage --project-id prj_60 --start-date 2026-11-11 --end-date 2026-12-10`,
     ))
     .action(async (opts: Record<string, unknown>, cmd: Command) => {
       try {
@@ -69,7 +69,7 @@ export function registerUsageCommand(program: Command): void {
           process.exitCode = 3
           return
         }
-        const client = await makeClient(cmd)
+        const client = await ctx.makeClient(cmd, 'usage')
         const usage = await client.usage.get({ projectId, startDate, endDate })
         if (opts.format === 'json') {
           console.log(JSON.stringify(usage.toJSON(), null, 2))
@@ -106,7 +106,9 @@ export function registerUsageCommand(program: Command): void {
         // The server's business code, so a caller can tell one failure from another.
         const code = err instanceof SoMarkError && err.code > 0 ? ` (code ${err.code})` : ''
         console.error(chalk.red(`✗ ${(err as Error).message}${code}`))
-        process.exit(err instanceof SessionStoreError ? 1 : err instanceof InvalidParamError ? 3 : 2)
+        const hint = ctx.hintFor?.(err)
+        if (hint) console.error(hint)
+        process.exit(ctx.usageExitCode(err))
       }
     })
 }

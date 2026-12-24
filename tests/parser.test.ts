@@ -12,9 +12,10 @@ function createMockHttp(apiKey: string | undefined, baseUrl = 'https://somark.cn
   return {
     getApiKey: () => apiKey,
     hasSession: () => false,
-    isSomarkApi: () => true,
+    isKeyless: () => false,
     getBaseUrl: () => baseUrl,
     getRequestBlocked: () => undefined,
+    isSomarkApi: () => true,
     getPrivateBaseUrl: () => undefined,
     post: vi.fn(),
   } as unknown as HttpClient

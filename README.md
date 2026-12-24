@@ -36,8 +36,8 @@ Both are off by default. Most documents need neither.
 
 | Option | Turn it on when | What changes |
 | --- | --- | --- |
-| `--page-rotate` | Scanned or photographed pages are sideways or upside down, or the parsed text comes out garbled or in the wrong order | Pages are turned upright before parsing. Coordinates still refer to the original page |
-| `--word-tracing` | You need the position of individual characters, for example to highlight a word in the original or jump to it | Text blocks in the JSON output get `chars`. The JSON becomes several times larger |
+| `--page-rotate` | Scanned or photographed pages are sideways or upside down, or the parsed text comes out garbled or in the wrong order | Page rotation: pages are turned upright before parsing. Coordinates still refer to the original page |
+| `--word-tracing` | You need the position of individual characters, for example to highlight a word in the original or jump to it | Word tracing: text blocks in the JSON output get `chars`. The JSON becomes several times larger |
 
 ```bash
 somark parse scan.pdf --page-rotate
