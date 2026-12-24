@@ -2,6 +2,7 @@ import { Command } from 'commander'
 import chalk from 'chalk'
 import * as fs from 'fs'
 import ora from 'ora'
+import { tr } from '../../auth/locale.js'
 import { InvalidParamError } from '../../errors.js'
 import {
   normalizeSaveFormats,
@@ -94,6 +95,7 @@ export function registerParseCommand(program: Command, ctx: CommandContext = som
               response = await task.wait()
               spinner.succeed('Done')
             }
+            requireFormats(response, formats)
             response.sourceFileName = response.sourceFileName ?? task.fileName
             const outputPlan = planOutput(response.sourceFileName ?? 'output', opts.out as string | undefined, formats, { allowStdout: true })
             if (outputPlan.stdout) {
@@ -124,7 +126,7 @@ export function registerParseCommand(program: Command, ctx: CommandContext = som
           console.log(`Task submitted: ${task.id}`)
           console.log(`Status: ${task.status}`)
           console.log(`\nTo retrieve results later:`)
-          console.log(`  ${name} parse --task-id ${task.id} --wait`)
+          console.log(`  ${retrieveCommand(name, task.id, formats, opts.out as string | undefined)}`)
           return
         }
 
@@ -160,6 +162,30 @@ export function registerParseCommand(program: Command, ctx: CommandContext = som
         process.exit(ctx.parseExitCode(err))
       }
     })
+}
+
+/** The command that gets the result of a submitted task. It asks for the formats the task was submitted with: a task has no others. */
+function retrieveCommand(name: string, taskId: string, formats: string[], out: string | undefined): string {
+  const parts = [name, 'parse', '--task-id', taskId, '--wait']
+  if (formats.join() !== 'md') parts.push('--formats', formats.join(','))
+  if (out) parts.push('--out', /\s/.test(out) ? `"${out}"` : out)
+  else if (formats.length > 1) parts.push('--out', '<existing-folder>')
+  return parts.join(' ')
+}
+
+/** A format the task was not submitted with is missing from its result. An empty page is an empty string, so it passes. */
+function requireFormats(response: ParseResponse, formats: string[]): void {
+  const outputs: Record<string, unknown> = { md: response.md, json: response.jsonOutput, zip: response.zipUrl }
+  const has = (format: string): boolean => outputs[format] !== undefined && outputs[format] !== null
+  const missing = formats.filter(format => !has(format))
+  if (!missing.length) return
+  const available = Object.keys(outputs).filter(has).join(',')
+  throw new InvalidParamError(available
+    ? tr(
+      `这个任务没有 ${missing.join(',')} 格式的结果，提交时要的是 ${available}。请加上 --formats ${available}`,
+      `This task has no ${missing.join(',')} output. It was submitted for ${available}. Add --formats ${available}`,
+    )
+    : tr('这个任务没有返回任何结果', 'This task returned no output'))
 }
 
 function collectInputFiles(files: string[], fileList?: string): string[] {

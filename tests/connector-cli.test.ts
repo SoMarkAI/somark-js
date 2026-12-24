@@ -375,6 +375,40 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
       expect((requests[1].body as FormData).getAll('output_formats')).toContain('json')
     })
 
+    it('prints a command that gets the result of an async task in the formats it was submitted with', async () => {
+      signIn()
+      answer = () => json({ code: 0, data: { task_id: 't1' } })
+      const printed = async (...args: string[]) => {
+        out.length = 0
+        await run('parse', file(), '--async', ...args)
+        return out.join('\n').split('\n').at(-1)!.trim()
+      }
+      expect(await printed()).toBe(`${command} parse --task-id t1 --wait`)
+      expect(await printed('--word-tracing')).toBe(`${command} parse --task-id t1 --wait --formats json`)
+      expect(await printed('--formats', 'json', '--out', 'my result.json')).toBe(`${command} parse --task-id t1 --wait --formats json --out "my result.json"`)
+      expect(await printed('--formats', 'md,json')).toBe(`${command} parse --task-id t1 --wait --formats md,json --out <existing-folder>`)
+    })
+
+    it('refuses a format the async task does not have, instead of printing nothing', async () => {
+      signIn()
+      const task = (outputs: object) => () => json({ code: 0, data: { task_id: 't1', status: 'SUCCESS', metadata: { page_num: 1 }, result: { outputs } } })
+      const written = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+      try {
+        answer = task({ json: { pages: [] } })
+        await expect(run('parse', '--task-id', 't1', '--wait')).rejects.toThrow('exit 1')
+        expect(err.join('\n')).toContain('--formats json')
+        expect(written).not.toHaveBeenCalled()
+        await run('parse', '--task-id', 't1', '--wait', '--formats', 'json')
+        expect(written.mock.calls.join('')).toContain('"pages"')
+        // An empty page is a result.
+        answer = task({ markdown: '' })
+        await run('parse', '--task-id', 't1', '--wait')
+        expect(written).toHaveBeenLastCalledWith('')
+      } finally {
+        written.mockRestore()
+      }
+    }, 20_000)
+
     it('reports a login that can no longer be renewed', async () => {
       signIn(session({ accessExpiresAt: 0 }))
       answer = () => json({ code: 401, message: '', data: { reason: 'session_revoked' } }, 401)
