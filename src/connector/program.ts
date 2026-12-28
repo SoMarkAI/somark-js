@@ -20,6 +20,8 @@ export function buildConnectorProgram(host: ConnectorHost): Command {
   const { command } = host
   const context = connectorContext(host)
   const program = new Command()
+  // Before the commands are added, which inherit it. An unknown option or command is a usage error: 3, like the others.
+  program.exitOverride(({ exitCode }) => process.exit(exitCode === 0 ? 0 : 3))
 
   program
     .name(command)

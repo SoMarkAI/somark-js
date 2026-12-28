@@ -1,11 +1,13 @@
 import { Command } from 'commander'
 import chalk from 'chalk'
 import { tr } from '../../auth/locale.js'
-import { SessionStore } from '../../auth/session.js'
+import type { Session } from '../../auth/session.js'
 import { examples } from '../../cli/help.js'
 import { printWarning } from '../../cli/output.js'
 import { oxrBaseUrl } from '../../config.js'
-import { hostApp, hostSessions, type ConnectorHost } from '../host.js'
+import { hostDir, hostSessions, openHostStore, type ConnectorHost } from '../host.js'
+import { savedSession } from '../runtime.js'
+import { openLoginStore } from '../store.js'
 import { currentTier, hostOf, readState, tierLabel } from '../tiers.js'
 
 export function registerDoctorCommand(program: Command, host: ConnectorHost): void {
@@ -36,20 +38,24 @@ async function runChecks(host: ConnectorHost): Promise<void> {
     printWarning(tr('@hyzyla/pdfium 不可用，免费档无法检查 PDF 页数', '@hyzyla/pdfium is unavailable: PDF pages cannot be counted for the OXR Free API'))
   }
 
+  const sessions = hostSessions(host, { readOnly: true })
+  let session: Session | undefined
+  let readable = true
   try {
-    const store = await SessionStore.open(hostApp(host))
-    store.load('cn', host.clientId)
-    console.log(chalk.green(`✓ ${tr('系统凭据库可用', 'System credential store available')}`))
+    const { folder } = await openLoginStore(host.service, hostDir(host))
+    ;(await openHostStore(host, { readOnly: true })).load('cn', host.clientId)
+    session = await savedSession(sessions)
+    console.log(chalk.green(`✓ ${folder
+      ? tr(`没有桌面密钥服务，登录保存在仅本人可读的文件中：${folder}`, `No desktop keyring: the login is kept in files that only you can read: ${folder}`)
+      : tr('系统凭据库可用', 'System credential store available')}`))
   } catch (err) {
-    ok = false
+    ok = readable = false
     console.error(chalk.red(`✗ ${(err as Error).message}`))
   }
 
-  const sessions = hostSessions(host)
-  const session = await sessions.load()
   if (session) {
     console.log(chalk.green(`✓ ${tr(`已登录（站点 ${session.site}，项目 ${session.projectName}）`, `Logged in (site ${session.site}, project ${session.projectName})`)}`))
-  } else {
+  } else if (readable) {
     ok = false
     printWarning(tr(`尚未登录：${command} login`, `Not logged in: ${command} login`))
   }

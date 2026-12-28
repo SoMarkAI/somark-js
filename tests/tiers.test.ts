@@ -377,6 +377,23 @@ describe('somark parse on the OXR Free API', () => {
     expect(requests).toEqual([])
   })
 
+  it('keeps the other results when one file of a batch fails', async () => {
+    vi.spyOn(console, 'table').mockImplementation(() => undefined)
+    writeConfig(`base_url = "${PRIVATE}"\n`)
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const { name } = (init.body as FormData).get('file') as File
+      return json(name === 'b.pdf' ? { code: 1137, message: 'damaged' } : PARSED)
+    })
+    await run('parse', file('a.pdf'), file('b.pdf'), file('c.pdf'), '--out', dir)
+    expect(fs.readdirSync(dir).filter(name => name.endsWith('.md'))).toEqual(['a.md', 'c.md'])
+    expect(process.exitCode).toBe(1)
+  })
+
+  it('refuses an unknown output format with a message', async () => {
+    await expect(run('parse', file('a.pdf'), '--formats', 'docx')).rejects.toThrow('exit 3')
+    expect(err.pop()).toContain('Unsupported output format: docx')
+  })
+
   it('lets an explicit private address skip the OXR Free API format ban', async () => {
     writeConfig(`base_url = "${OXR}"\n`)
     await run('--base-url', PRIVATE, 'parse', file('a.docx', 'PK'))

@@ -12,7 +12,8 @@ import {
   type ParseResponse,
 } from '../../models.js'
 import { examples } from '../help.js'
-import { resolveCliFileInputs } from '../../resources/parse-core.js'
+import { resolveCliFileInputs, runEach, type Outcome } from '../../resources/parse-core.js'
+import { emitWarnings } from '../../warnings.js'
 import { somarkContext, type CommandContext } from '../context.js'
 
 export function registerParseCommand(program: Command, ctx: CommandContext = somarkContext): void {
@@ -49,7 +50,7 @@ export function registerParseCommand(program: Command, ctx: CommandContext = som
       `${name} parse --task-id TASK_ID --wait`,
     ))
     .action(async (filesArg: string[] | undefined, opts: Record<string, unknown>, cmd: Command) => {
-      let formats = normalizeSaveFormats(opts.formats as string)
+      let formats = requestedFormats(opts.formats as string)
       if (opts.wordTracing && !formats.includes('json')) {
         // `chars` only exists in JSON. With the default format and a single output, JSON replaces Markdown.
         const out = opts.out as string | undefined
@@ -115,10 +116,12 @@ export function registerParseCommand(program: Command, ctx: CommandContext = som
         if (opts.async) {
           if (!files.length) { console.error(chalk.red('File argument required for async mode')); process.exit(3) }
           if (isBatch) {
-            const spinner = ora('Submitting tasks...').start()
-            const tasks = await client.parser.create({ file: files, formats, elementFormats, extractConfig })
-            spinner.succeed('Done')
-            renderBatchResults(files, tasks, { asyncMode: true, formats, out: opts.out as string | undefined, verbose: !!opts.verbose })
+            await runBatch(ctx, files, {
+              progress: 'Submitting tasks...',
+              done: 'submitted',
+              run: file => client.parser.create({ file, formats, elementFormats, extractConfig }),
+              describe: (_file, task) => task.id,
+            })
             return
           }
           const file = files[0]
@@ -132,12 +135,19 @@ export function registerParseCommand(program: Command, ctx: CommandContext = som
 
         if (!files.length) { console.error(chalk.red('File argument required')); process.exit(3) }
         if (isBatch) {
-          validateBatchOutput(opts.out as string | undefined, formats)
-          const spinner = ora('Parsing files...').start()
-          const responses = await client.parser.parse({ file: files, formats, elementFormats, extractConfig })
-          spinner.succeed('Done')
-          await saveBatchOutputs(files, responses, opts.out as string | undefined, formats)
-          renderBatchResults(files, responses, { asyncMode: false, formats, out: opts.out as string | undefined, verbose: !!opts.verbose })
+          const out = opts.out as string | undefined
+          validateBatchOutput(out, formats)
+          await runBatch(ctx, files, {
+            progress: 'Parsing files...',
+            done: 'success',
+            // Saved as soon as it is there: what comes later cannot cost a result that is already paid for.
+            async run(file) {
+              const response = await client.parser.parse({ file, formats, elementFormats, extractConfig })
+              await saveOutputPlan(response, planOutput(file, out, formats, { batch: true }))
+              return response
+            },
+            describe: (file, response) => outputLabel(file, response, { formats, out, verbose: !!opts.verbose }),
+          })
           return
         }
 
@@ -188,6 +198,16 @@ function requireFormats(response: ParseResponse, formats: string[]): void {
     : tr('这个任务没有返回任何结果', 'This task returned no output'))
 }
 
+/** An unknown format is a usage error, exit code 3, like the other arguments checked before anything is sent. */
+function requestedFormats(formats: string): string[] {
+  try {
+    return normalizeSaveFormats(formats)
+  } catch (err) {
+    console.error(chalk.red(`✗ ${(err as Error).message}`))
+    process.exit(3)
+  }
+}
+
 function collectInputFiles(files: string[], fileList?: string): string[] {
   try {
     return resolveCliFileInputs(files, fileList).files
@@ -215,31 +235,50 @@ async function saveOutputPlan(response: ParseResponse, plan: OutputPlan): Promis
   }
 }
 
-async function saveBatchOutputs(files: string[], responses: ParseResponse[], out: string | undefined, formats: string[]): Promise<void> {
-  await Promise.all(responses.map((response, index) => saveOutputPlan(response, planOutput(files[index], out, formats, { batch: true }))))
+interface Batch<T> {
+  progress: string
+  /** The status of a file that went through. */
+  done: string
+  run(file: string): Promise<T>
+  describe(file: string, value: T): string
 }
 
-function renderBatchResults(
-  files: string[],
-  items: Array<ParseResponse | { id: string }>,
-  opts: { asyncMode: boolean; formats: string[]; out?: string; verbose: boolean },
-): void {
+/**
+ * Each file on its own: one that fails is listed with its reason, and the others keep their result. Without a login
+ * or a connection the rest would fail the same way, so they are not sent. The exit code is that of the worst failure.
+ */
+async function runBatch<T>(ctx: CommandContext, files: string[], batch: Batch<T>): Promise<void> {
+  const needsAttention = (error: Error): boolean => ctx.parseExitCode(error) === 2
+  const spinner = ora(batch.progress).start()
+  const { outcomes, warnings } = await runEach(files, batch.run, needsAttention)
+  const failures = outcomes.flatMap(({ error }) => error ?? [])
+  const skipped = outcomes.filter(({ value, error }) => value === undefined && !error).length
+  if (failures.length) spinner.fail(`${failures.length + skipped} of ${files.length} files have no result`)
+  else spinner.succeed('Done')
+  emitWarnings(warnings)
+
   console.log(`Files: ${files.length}`)
-  console.table(items.map((item, index) => {
-    const file = files[index]
-    const outputOrTask = opts.asyncMode
-      ? (item as { id: string }).id
-      : outputLabel(file, item as ParseResponse, opts)
-    return {
-      '#': index + 1,
-      file,
-      exists: 'yes',
-      status: opts.asyncMode ? 'submitted' : 'success',
-      outputOrTask,
-      error: '',
-    }
-  }))
-  console.log(`Summary: total=${items.length} success=${items.length} failed=0`)
+  console.table(outcomes.map((outcome, index) => batchRow(outcome, index, batch)))
+  const success = files.length - failures.length - skipped
+  console.log(`Summary: total=${files.length} success=${success} failed=${failures.length}` + (skipped ? ` skipped=${skipped}` : ''))
+  if (!failures.length) return
+
+  for (const { file, error } of outcomes) if (error) console.error(chalk.red(`✗ ${file}: ${error.message}`))
+  const worst = failures.find(needsAttention) ?? failures[0]
+  const hint = ctx.hintFor?.(worst)
+  if (hint) console.error(hint)
+  process.exitCode = ctx.parseExitCode(worst)
+}
+
+function batchRow<T>({ file, value, error }: Outcome<T>, index: number, batch: Batch<T>): Record<string, unknown> {
+  return {
+    '#': index + 1,
+    file,
+    exists: 'yes',
+    status: error ? 'failed' : value === undefined ? 'skipped' : batch.done,
+    outputOrTask: value === undefined ? '' : batch.describe(file, value),
+    error: error?.message ?? '',
+  }
 }
 
 function outputLabel(

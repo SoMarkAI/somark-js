@@ -53,6 +53,14 @@ function keylessHint(reason: string): string | undefined {
 type FormFields = Record<string, string | string[] | undefined>
 type Upload = { name: string; buffer: Buffer; mimeType: string }
 
+/** A whole answer: its body has arrived. */
+interface Answer {
+  ok: boolean
+  status: number
+  statusText: string
+  body: string
+}
+
 export class HttpClient {
   private apiKey: string | undefined
   private baseUrl: string
@@ -123,17 +131,22 @@ export class HttpClient {
     return form
   }
 
+  /**
+   * The timeout limits the wait for the answer to begin, and then every pause while it arrives. A long result may
+   * take longer than that in total, as long as data keeps coming.
+   */
   private async send(
     path: string,
     data: FormFields,
     file: Upload | undefined,
     headers: Record<string, string>,
     token: string | undefined,
-  ): Promise<Response> {
+  ): Promise<Answer> {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    const startTimer = () => setTimeout(() => controller.abort(), this.timeoutMs)
+    let timer = startTimer()
     try {
-      return await fetch(this.baseUrl + path, {
+      const response = await fetch(this.baseUrl + path, {
         method: 'POST',
         body: this.buildFormData(data, file),
         headers: token ? { ...headers, Authorization: `Bearer ${token}` } : headers,
@@ -141,6 +154,19 @@ export class HttpClient {
         redirect: token ? 'manual' : 'follow',
         signal: controller.signal,
       })
+      const { ok, status, statusText } = response
+      const chunks: Uint8Array[] = []
+      const reader = response.body?.getReader()
+      for (;;) {
+        clearTimeout(timer)
+        timer = startTimer()
+        const part = await reader?.read()
+        if (!part?.value) break
+        chunks.push(part.value)
+      }
+      return { ok, status, statusText, body: new TextDecoder().decode(Buffer.concat(chunks)) }
+    } catch (err) {
+      throw controller.signal.aborted ? new RequestTimeoutError('Request timed out') : err
     } finally {
       clearTimeout(timer)
     }
@@ -166,7 +192,7 @@ export class HttpClient {
         }
 
         if (!response.ok) {
-          const payload: unknown = await response.json().catch(() => ({}))
+          const payload = parseJson(response.body) ?? {}
           if (this.session && token && response.status === 401 && reasonOf(payload) === 'invalid_token') {
             if (recovered) throw new SessionExpiredError(this.session.expiredMessage())
             recovered = true
@@ -177,7 +203,8 @@ export class HttpClient {
           throw httpError(response, payload, this.keyless)
         }
 
-        const result = await readResult(response)
+        const result = parseJson(response.body) as Record<string, unknown> | undefined
+        if (!result) throw new APIError('The API returned a response that is not JSON', -1, response.status)
         const code = (result.code as number) ?? -1
         if (code !== 0) {
           if (RETRY_CODES.has(code) && attempt < this.maxRetries) {
@@ -188,8 +215,8 @@ export class HttpClient {
         }
         return result
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') {
-          lastError = new RequestTimeoutError('Request timed out')
+        if (err instanceof RequestTimeoutError) {
+          lastError = err
         } else if (err instanceof TypeError && (err.message.includes('fetch') || err.message === 'terminated')) {
           lastError = new ConnectionError(err.message)
         } else if (err instanceof Error && (err as NodeJS.ErrnoException).code === 'ECONNREFUSED') {
@@ -204,16 +231,15 @@ export class HttpClient {
   }
 }
 
-async function readResult(response: Response): Promise<Record<string, unknown>> {
+function parseJson(text: string): unknown {
   try {
-    return (await response.json()) as Record<string, unknown>
-  } catch (err) {
-    if (err instanceof SyntaxError) throw new APIError('The API returned a response that is not JSON', -1, response.status)
-    throw err
+    return JSON.parse(text)
+  } catch {
+    return undefined
   }
 }
 
-function httpError(response: Response, payload: unknown, keyless: boolean): Error {
+function httpError(response: Answer, payload: unknown, keyless: boolean): Error {
   const { status } = response
   const reason = reasonOf(payload) || undefined
   const hint = reason && (keyless ? keylessHint(reason) : reasonHint(reason))

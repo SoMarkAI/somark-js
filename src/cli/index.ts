@@ -15,7 +15,11 @@ if (misplaced) {
   }
   process.exit(3)
 } else if (host) {
-  await runConnector(host, rest)
+  // Commands report their own errors. Anything else that gets here still ends in a message, not a stack trace.
+  await runConnector(host, rest).catch((err: unknown) => {
+    console.error(`✗ ${err instanceof Error ? err.message : String(err)}`)
+    process.exit(1)
+  })
 } else {
   const { buildSomarkProgram } = await import('./program.js')
   buildSomarkProgram().parse()

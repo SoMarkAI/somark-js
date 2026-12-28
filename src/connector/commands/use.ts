@@ -4,7 +4,7 @@ import { tr } from '../../auth/locale.js'
 import { examples } from '../../cli/help.js'
 import { oxrBaseUrl } from '../../config.js'
 import { hostSessions, type ConnectorHost } from '../host.js'
-import { exitCodeFor, requireSession } from '../runtime.js'
+import { exitCodeFor, requireSession, savedSession } from '../runtime.js'
 import {
   checkPrivateUrl,
   currentTier,
@@ -99,7 +99,7 @@ async function show(connector: ConnectorHost): Promise<void> {
   const sessions = hostSessions(connector)
   const state = readState(sessions)
   const tier = currentTier(state)
-  const session = await sessions.load()
+  const session = await savedSession(sessions)
   let host = ''
   if (tier === 'api') host = session ? hostOf(session.baseUrl) : ''
   else if (tier === 'oxr') host = hostOf(oxrBaseUrl(session?.site))
