@@ -20,9 +20,12 @@ export class UsageClient {
 
   async get(query: UsageQuery = {}): Promise<Usage> {
     // /usage takes an API key or a session's token. A private deployment parses without a key, but usage still needs one.
-    requireParserCredentials(this._http)
-    if (!this._http.hasSession() && !this._http.getApiKey()) {
-      throw new AuthenticationError('An API key or application authorization is required for usage queries.')
+    // A keyless client's caller has already checked the login and chosen the address.
+    if (!this._http.isKeyless()) {
+      requireParserCredentials(this._http)
+      if (!this._http.hasSession() && !this._http.getApiKey()) {
+        throw new AuthenticationError('An API key or application authorization is required for usage queries.')
+      }
     }
     const form: Record<string, string> = {}
     if (query.projectId) form.project_id = query.projectId

@@ -1,6 +1,6 @@
 {
   "name": "somark-js",
-  "version": "0.3.1",
+  "version": "0.4.1",
   "description": "SoMark SDK + CLI — Document parsing, PDF processing, and SoMarkDown preview",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -30,6 +30,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "build:dev": "tsup --env.DEV_BUILD 1",
     "test": "npm run build && vitest run",
     "test:watch": "vitest"
   },

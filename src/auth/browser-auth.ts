@@ -1,4 +1,7 @@
-/** Browser approval for a project session. The device code stays in this process's memory. */
+/**
+ * Browser approval for a project session. The device code stays in this process's memory, or, for a login
+ * started with `--no-wait`, in the system credential store until `auth wait` picks it up. It is never printed.
+ */
 import type { AuthApp } from './app.js'
 import { BrowserAuthError } from './errors.js'
 import { text, tr } from './locale.js'
@@ -62,6 +65,39 @@ export class PendingAuthorization {
 
   tokenRequest(): Record<string, string> {
     return { client_id: this.app.clientId, device_code: this.#deviceCode }
+  }
+
+  /** For `login --no-wait`: the whole request, device code included. Only ever written to the credential store. */
+  serialize(): string {
+    return JSON.stringify({
+      origin: this.origin,
+      verification_uri: this.verificationUri,
+      verification_code: this.verificationCode,
+      interval: this.interval,
+      expires_at: this.expiresAt,
+      device_code: this.#deviceCode,
+    })
+  }
+
+  /** The request `serialize` wrote, or undefined when it is unreadable or has expired. */
+  static restore(app: AuthApp, raw: string | undefined): PendingAuthorization | undefined {
+    if (!raw) return undefined
+    let data: Record<string, unknown> | undefined
+    try {
+      data = asRecord(JSON.parse(raw))
+    } catch {
+      return undefined
+    }
+    if (!data) return undefined
+    const origin = str(data.origin)
+    const verificationUri = str(data.verification_uri)
+    const verificationCode = str(data.verification_code)
+    const deviceCode = str(data.device_code)
+    const interval = Number(data.interval)
+    const expiresAt = Number(data.expires_at)
+    if (!origin || !verificationUri || !verificationCode || !deviceCode) return undefined
+    if (!Number.isInteger(interval) || interval <= 0 || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return undefined
+    return new PendingAuthorization(app, origin, verificationUri, verificationCode, interval, expiresAt, deviceCode)
   }
 }
 

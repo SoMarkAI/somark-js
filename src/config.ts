@@ -79,15 +79,18 @@ export async function pdfPageCount(file: string): Promise<number | undefined> {
   }
 }
 
-/** Refuse a parse on the OXR Free API when a file is over its limits. Nothing is truncated. */
-export async function enforceOxrInputLimits(files: string[]): Promise<void> {
+/**
+ * Refuse a parse on the OXR Free API when a file is over its limits. Nothing is truncated.
+ * @param hint What to do instead, for a caller with other commands. Defaults to the somark CLI's advice.
+ */
+export async function enforceOxrInputLimits(files: string[], hint?: string): Promise<void> {
   for (const file of files) {
     if (!fs.existsSync(file)) throw new InvalidParamError(`File not found: ${file}`)
     const suffix = path.extname(file).toLowerCase()
     if (!suffix || !OXR_ALLOWED_SUFFIXES.has(suffix)) {
       throw new UnsupportedFileError(
         `The OXR Free API does not support '${suffix || '(no suffix)'}'. ` +
-          'Run: somark login  (or somark login --url <private-base> for a private deployment).',
+          (hint ?? 'Run: somark login  (or somark login --url <private-base> for a private deployment).'),
         1104,
       )
     }
@@ -96,7 +99,7 @@ export async function enforceOxrInputLimits(files: string[]): Promise<void> {
       const mb = size / (1024 * 1024)
       throw new FileTooLargeError(
         `The OXR Free API limit is 10 MB / 20 pages; file is ${mb.toFixed(2)} MB. ` +
-          'Refuse to parse (will not truncate). Run: somark login',
+          `Refuse to parse (will not truncate). ${hint ?? 'Run: somark login'}`,
         1132,
       )
     }
@@ -105,14 +108,14 @@ export async function enforceOxrInputLimits(files: string[]): Promise<void> {
       if (pages === undefined) {
         throw new FileTooLargeError(
           'The OXR Free API limit is 10 MB / 20 pages; could not confirm the PDF page count. ' +
-            'Refuse to parse. Run: somark login',
+            `Refuse to parse. ${hint ?? 'Run: somark login'}`,
           1132,
         )
       }
       if (pages > OXR_MAX_PAGES) {
         throw new FileTooLargeError(
           `The OXR Free API limit is 10 MB / 20 pages; PDF has ${pages} pages. ` +
-            'Refuse to parse (will not truncate). Run: somark login',
+            `Refuse to parse (will not truncate). ${hint ?? 'Run: somark login'}`,
           1132,
         )
       }
@@ -366,6 +369,11 @@ export function isOxrEndpoint(url: string | undefined): boolean {
 
 export function oxrBaseUrl(site: string | undefined): string {
   return site === 'global' ? OXR_BASE_URLS.global : OXR_BASE_URLS.cn
+}
+
+/** A SoMark host, whatever the scheme or port. */
+export function isOfficialHostName(url: string | undefined): boolean {
+  return OFFICIAL_API_HOSTS.has(hostOf(String(url ?? '').trim()))
 }
 
 export function isOfficialApiHost(url: string | undefined): boolean {

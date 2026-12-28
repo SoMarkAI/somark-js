@@ -1,7 +1,7 @@
 /** Saves, renews and revokes the project session of one application. */
 import * as path from 'path'
 import type { AuthApp } from './app.js'
-import type { SessionDraft } from './browser-auth.js'
+import { PendingAuthorization, type SessionDraft } from './browser-auth.js'
 import { AuthUnavailableError, SessionExpiredError, SessionStoreError } from './errors.js'
 import { text, tr } from './locale.js'
 import { withLock } from './lock.js'
@@ -45,6 +45,36 @@ export class SessionManager {
     this.post = deps.post ?? postJson
     this.dir = deps.dir ?? stateDir()
     this.state = new StateFile(app.service, this.dir)
+  }
+
+  /** Keep a login started with --no-wait until `auth wait` finishes it. Replaces any earlier one. */
+  async savePending(pending: PendingAuthorization): Promise<void> {
+    ;(await this.openStore(this.app)).savePending(this.app.clientId, pending.serialize())
+  }
+
+  /** The login started with --no-wait, or undefined when there is none or it has expired. */
+  async loadPending(): Promise<PendingAuthorization | undefined> {
+    const store = await this.openStore(this.app)
+    const raw = store.loadPending(this.app.clientId)
+    const pending = PendingAuthorization.restore(this.app, raw)
+    if (raw && !pending) this.dropPending(store)
+    return pending
+  }
+
+  async clearPending(): Promise<void> {
+    try {
+      this.dropPending(await this.openStore(this.app))
+    } catch {
+      // Nothing to clear when there is no credential store.
+    }
+  }
+
+  private dropPending(store: SessionStore): void {
+    try {
+      store.deletePending(this.app.clientId)
+    } catch {
+      // An expired request is harmless: the server refuses its device code.
+    }
   }
 
   /** The saved session, or undefined when there is none, it is past its 30 days, or the store cannot be read. */

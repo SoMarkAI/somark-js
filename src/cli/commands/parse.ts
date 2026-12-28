@@ -2,7 +2,7 @@ import { Command } from 'commander'
 import chalk from 'chalk'
 import * as fs from 'fs'
 import ora from 'ora'
-import { enforceOxrInputLimits, isOxrEndpoint, resolveConfig } from '../../config.js'
+import { tr } from '../../auth/locale.js'
 import { InvalidParamError } from '../../errors.js'
 import {
   normalizeSaveFormats,
@@ -13,9 +13,10 @@ import {
 } from '../../models.js'
 import { examples } from '../help.js'
 import { resolveCliFileInputs } from '../../resources/parse-core.js'
-import { globalOptions, isCredentialOrConnectionError, makeClient } from '../runtime.js'
+import { somarkContext, type CommandContext } from '../context.js'
 
-export function registerParseCommand(program: Command): void {
+export function registerParseCommand(program: Command, ctx: CommandContext = somarkContext): void {
+  const name = ctx.command
   program
     .command('parse [files...]')
     .description('Parse a document')
@@ -40,12 +41,12 @@ export function registerParseCommand(program: Command): void {
     .option('--wait', 'Wait for async task (use with --task-id)')
     .option('--verbose', 'Verbose output')
     .addHelpText('after', examples(
-      'somark parse document.pdf --formats md,json --out parsed/',
-      'somark parse a.pdf b.pdf --out parsed/',
-      'somark parse --file-list files.txt --out parsed/',
-      'somark parse document.pdf --word-tracing',
-      'somark parse document.pdf --async',
-      'somark parse --task-id TASK_ID --wait',
+      `${name} parse document.pdf --formats md,json --out parsed/`,
+      `${name} parse a.pdf b.pdf --out parsed/`,
+      `${name} parse --file-list files.txt --out parsed/`,
+      `${name} parse document.pdf --word-tracing`,
+      `${name} parse document.pdf --async`,
+      `${name} parse --task-id TASK_ID --wait`,
     ))
     .action(async (filesArg: string[] | undefined, opts: Record<string, unknown>, cmd: Command) => {
       let formats = normalizeSaveFormats(opts.formats as string)
@@ -76,12 +77,11 @@ export function registerParseCommand(program: Command): void {
       const isBatch = files.length > 1 || opts.fileList !== undefined
 
       try {
-        const client = await makeClient(cmd)
+        const client = await ctx.makeClient(cmd, 'parse')
         if (files.length) {
           const missing = files.filter(file => !fs.existsSync(file))
           if (missing.length) throw new InvalidParamError(`File not found: ${missing.join(', ')}`)
-          const { apiKey, baseUrl } = globalOptions(cmd)
-          if (isOxrEndpoint(resolveConfig({ apiKey, baseUrl }).baseUrl)) await enforceOxrInputLimits(files)
+          await ctx.checkFiles?.(files, cmd)
         }
         if (opts.taskId) {
           const task = client.parser.task(opts.taskId as string)
@@ -95,6 +95,7 @@ export function registerParseCommand(program: Command): void {
               response = await task.wait()
               spinner.succeed('Done')
             }
+            requireFormats(response, formats)
             response.sourceFileName = response.sourceFileName ?? task.fileName
             const outputPlan = planOutput(response.sourceFileName ?? 'output', opts.out as string | undefined, formats, { allowStdout: true })
             if (outputPlan.stdout) {
@@ -125,7 +126,7 @@ export function registerParseCommand(program: Command): void {
           console.log(`Task submitted: ${task.id}`)
           console.log(`Status: ${task.status}`)
           console.log(`\nTo retrieve results later:`)
-          console.log(`  somark parse --task-id ${task.id} --wait`)
+          console.log(`  ${retrieveCommand(name, task.id, formats, opts.out as string | undefined)}`)
           return
         }
 
@@ -156,9 +157,35 @@ export function registerParseCommand(program: Command): void {
       } catch (err) {
         const e = err as Error
         console.error(chalk.red(`✗ ${e.message}`))
-        process.exit(isCredentialOrConnectionError(err) ? 2 : 1)
+        const hint = ctx.hintFor?.(err)
+        if (hint) console.error(hint)
+        process.exit(ctx.parseExitCode(err))
       }
     })
+}
+
+/** The command that gets the result of a submitted task. It asks for the formats the task was submitted with: a task has no others. */
+function retrieveCommand(name: string, taskId: string, formats: string[], out: string | undefined): string {
+  const parts = [name, 'parse', '--task-id', taskId, '--wait']
+  if (formats.join() !== 'md') parts.push('--formats', formats.join(','))
+  if (out) parts.push('--out', /\s/.test(out) ? `"${out}"` : out)
+  else if (formats.length > 1) parts.push('--out', '<existing-folder>')
+  return parts.join(' ')
+}
+
+/** A format the task was not submitted with is missing from its result. An empty page is an empty string, so it passes. */
+function requireFormats(response: ParseResponse, formats: string[]): void {
+  const outputs: Record<string, unknown> = { md: response.md, json: response.jsonOutput, zip: response.zipUrl }
+  const has = (format: string): boolean => outputs[format] !== undefined && outputs[format] !== null
+  const missing = formats.filter(format => !has(format))
+  if (!missing.length) return
+  const available = Object.keys(outputs).filter(has).join(',')
+  throw new InvalidParamError(available
+    ? tr(
+      `这个任务没有 ${missing.join(',')} 格式的结果，提交时要的是 ${available}。请加上 --formats ${available}`,
+      `This task has no ${missing.join(',')} output. It was submitted for ${available}. Add --formats ${available}`,
+    )
+    : tr('这个任务没有返回任何结果', 'This task returned no output'))
 }
 
 function collectInputFiles(files: string[], fileList?: string): string[] {

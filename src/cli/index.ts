@@ -1,45 +1,22 @@
 #!/usr/bin/env node
-import { Command } from 'commander'
-import pkg from '../../package.json' with { type: 'json' }
-const { version } = pkg
-import { registerParseCommand } from './commands/parse.js'
-import { registerUsageCommand } from './commands/usage.js'
-import { registerPdfCommand } from './commands/pdf.js'
-import { registerPreviewCommand } from './commands/preview.js'
-import { registerDoctorCommand } from './commands/doctor.js'
-import { registerConfigCommand } from './commands/config.js'
-import { registerLoginCommand } from './commands/login.js'
-import { registerAuthCommands } from './commands/auth.js'
-import { registerUseCommand } from './commands/use.js'
-import { examples } from './help.js'
-import { setWarningsSuppressed } from '../warnings.js'
+import { connectorArgs, runConnector } from '../connector/entry.js'
 
-const program = new Command()
-
-program
-  .name('somark')
-  .description('SoMark SDK + CLI — Document parsing, PDF processing, and SoMarkDown preview. [JS]')
-  .version(version)
-  .helpOption('-h, --help', 'display help for command')
-  .option('--api-key <key>', 'API key for this command. Env SOMARK_API_KEY does not override the active mode.')
-  .option('--base-url <url>', 'Base URL')
-  .option('--timeout <seconds>', 'Request timeout in seconds', '60')
-  .option('--no-warnings', 'Suppress SoMark warnings')
-  .addHelpText('after', examples('somark parse document.pdf --formats md,json --out output.md', 'somark usage --format table'))
-
-registerParseCommand(program)
-registerUsageCommand(program)
-registerPdfCommand(program)
-registerPreviewCommand(program)
-registerDoctorCommand(program)
-registerConfigCommand(program)
-registerLoginCommand(program)
-registerUseCommand(program)
-registerAuthCommands(program)
-
-program.hook('preAction', (_thisCommand, actionCommand) => {
-  const optsWithGlobals = actionCommand.optsWithGlobals?.() ?? program.opts()
-  setWarningsSuppressed(Boolean(optsWithGlobals.warnings === false))
-})
-
-program.parse()
+// `somark --doubao ...` and `somark --workbuddy ...` are the modes those platforms' plugins run: their own login,
+// settings and rules. The flag must come first, so a command is wholly one mode or another.
+const { host, misplaced, rest } = connectorArgs(process.argv.slice(2))
+if (misplaced) {
+  const { flag, command } = misplaced
+  if (host) {
+    console.error(`✗ ${host.flag} and ${flag} cannot be used together, or twice`)
+    console.error(`✗ ${host.flag} 和 ${flag} 不能同时使用，也不能重复`)
+  } else {
+    console.error(`✗ ${flag} must come right after somark, for example: ${command} login`)
+    console.error(`✗ ${flag} 必须紧跟在 somark 后面，例如：${command} login`)
+  }
+  process.exit(3)
+} else if (host) {
+  await runConnector(host, rest)
+} else {
+  const { buildSomarkProgram } = await import('./program.js')
+  buildSomarkProgram().parse()
+}
