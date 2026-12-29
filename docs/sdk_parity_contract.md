@@ -98,9 +98,11 @@ Batch parsing may run concurrently. `SOMARK_PARSE_MAX_CONCURRENCY` controls the
 limit. Invalid, missing, or values below `1` resolve to `1`. Values above `1`
 are allowed but produce a warning because service-side rate limits may apply.
 
-For batch operations, a per-file failure makes the batch operation fail. Later
-tasks may add richer partial-failure reporting, but they must update this
-contract first.
+For batch operations, a per-file failure makes the batch operation fail. An SDK
+call then raises the error of that file. The JavaScript CLI saves each result as
+it arrives, goes on with the other files, lists every file with its status and
+exits non-zero. After a login or connection error it sends no further file. The
+Python CLI still stops at the first failure.
 
 ## Task Lifecycle
 

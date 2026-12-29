@@ -1,10 +1,13 @@
 import { Command } from 'commander'
 import chalk from 'chalk'
 import { tr } from '../../auth/locale.js'
+import type { LogoutResult, SessionManager } from '../../auth/session-manager.js'
 import type { Session } from '../../auth/session.js'
+import { siteFromStored } from '../../auth/sites.js'
 import { examples } from '../../cli/help.js'
 import { oxrBaseUrl } from '../../config.js'
-import { hostSessions, type ConnectorHost } from '../host.js'
+import { hostSessions, openHostStore, type ConnectorHost } from '../host.js'
+import { savedSession } from '../runtime.js'
 import { currentTier, hostOf, OXR_ACCEPTS_SESSION, readState, tierLabel, type ConnectorState, type Tier } from '../tiers.js'
 import { registerAuthWaitCommand } from './login.js'
 
@@ -43,7 +46,7 @@ export interface StatusPayload {
   sends_login: boolean
   session_expires_at: string | null
   pending_login: boolean
-  /** Why the current tier cannot be used yet, when it cannot. */
+  /** Why the login or the current tier cannot be used, when it cannot. */
   problem: string | null
 }
 
@@ -52,6 +55,8 @@ export function statusPayload(
   state: ConnectorState,
   session: Session | undefined,
   pendingLogin: boolean,
+  /** Why the login could not be read, when it could not. */
+  unreadable?: string,
 ): StatusPayload {
   const { command } = connector
   const tier = currentTier(state)
@@ -68,7 +73,8 @@ export function statusPayload(
     host = state.privateBaseUrl ? hostOf(state.privateBaseUrl) || null : null
     if (!host) problem = tr(`私有化档还没有配置地址：${command} use private --url <地址>`, `No private address: ${command} use private --url <address>`)
   }
-  if (!session) problem = tr(`尚未登录：${command} login`, `Not logged in: ${command} login`)
+  if (unreadable) problem = unreadable
+  else if (!session) problem = tr(`尚未登录：${command} login`, `Not logged in: ${command} login`)
   return {
     mode: connector.mode,
     authorized: session !== undefined,
@@ -84,18 +90,34 @@ export function statusPayload(
   }
 }
 
-/** Local only, no network: the platform runs this to decide whether to show "connected". Always exit code 0. */
+/**
+ * Local only, no network, and changes nothing: the platform runs this to decide whether to show "connected". Without a
+ * login the exit code is the platform's `loggedOutStatusCode`. A login that cannot be read is an error on every
+ * platform: exit code 2 and the reason on stderr. The output is complete either way.
+ */
 async function showStatus(host: ConnectorHost, opts: { json?: boolean }): Promise<void> {
   const { command } = host
-  const sessions = hostSessions(host)
-  const session = await sessions.load()
+  const sessions = hostSessions(host, { readOnly: true })
+  let session: Session | undefined
+  let unreadable: string | undefined
+  try {
+    session = await savedSession(sessions)
+  } catch (err) {
+    unreadable = (err as Error).message
+  }
   let pending = false
   try {
     pending = !session && (await sessions.loadPending()) !== undefined
   } catch {
     pending = false
   }
-  const payload = statusPayload(host, readState(sessions), session, pending)
+  const payload = statusPayload(host, readState(sessions), session, pending, unreadable)
+  if (unreadable) {
+    console.error(chalk.red(`✗ ${unreadable}`))
+    process.exitCode = 2
+  } else if (!session) {
+    process.exitCode = host.loggedOutStatusCode
+  }
 
   if (opts.json) {
     console.log(JSON.stringify(payload))
@@ -115,23 +137,56 @@ async function showStatus(host: ConnectorHost, opts: { json?: boolean }): Promis
   if (payload.problem) console.log(chalk.yellow(payload.problem))
 }
 
+/** WorkBuddy stops a logout after 30 seconds. */
+const LOGOUT_LIMIT_MS = 20_000
+
 /** Only this mode's login. Another mode's login, and the general somark CLI's login and config file, are not touched. */
 async function logout(host: ConnectorHost): Promise<void> {
   const sessions = hostSessions(host)
   await sessions.clearPending()
-  const { hadSession, revoked, removed } = await sessions.logout()
+  const finished = await Promise.race([
+    sessions.logout(),
+    new Promise<undefined>(resolve => setTimeout(resolve, LOGOUT_LIMIT_MS, undefined).unref()),
+  ])
+  report(finished ?? (await removeLogin(host, sessions)))
+  // The attempt that ran out of time is still waiting and would keep this process running.
+  if (!finished) process.exit()
+}
+
+/**
+ * The login is gone from this machine even when the server does not answer. `SessionManager.logout` waits its turn
+ * while another command renews the login, and with a silent server that takes longer than a logout may.
+ */
+async function removeLogin(host: ConnectorHost, sessions: SessionManager): Promise<LogoutResult> {
+  const { clientId } = host
+  const site = sessions.state.read().sessions?.[clientId]
+  let removed = true
+  try {
+    if (site) (await openHostStore(host)).delete(siteFromStored(site), clientId)
+  } catch {
+    removed = false
+  }
+  sessions.state.update(state => {
+    delete state.sessions?.[clientId]
+  })
+  return { hadSession: true, revoked: false, removed }
+}
+
+function report({ hadSession, revoked, removed }: LogoutResult): void {
   if (!hadSession) {
     console.log(tr('本机没有 SoMark 登录', 'No SoMark login on this machine'))
     return
   }
-  console.log(chalk.green(`✓ ${tr('已退出 SoMark 登录。档位设置保留，重新登录后继续使用', 'Logged out of SoMark. The tier setting stays for the next login')}`))
-  if (!revoked) {
-    console.log(tr('无法确认服务端是否已撤销授权。请在工作台检查授权状态，必要时手动撤销', 'Server-side revocation was not confirmed. Revoke it in the workbench.'))
-  }
-  if (!removed) {
-    console.log(tr(
+  if (removed) {
+    console.log(chalk.green(`✓ ${tr('已退出 SoMark 登录。档位设置保留，重新登录后继续使用', 'Logged out of SoMark. The tier setting stays for the next login')}`))
+  } else {
+    process.exitCode = 1
+    console.error(chalk.red(`✗ ${tr(
       '无法删除系统凭据库中的登录记录。已停用该记录',
       'The session could not be removed from the system credential store. The CLI will not use it again.',
-    ))
+    )}`))
+  }
+  if (!revoked) {
+    console.log(tr('无法确认服务端是否已撤销授权。请在工作台检查授权状态，必要时手动撤销', 'Server-side revocation was not confirmed. Revoke it in the workbench.'))
   }
 }

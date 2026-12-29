@@ -8,8 +8,9 @@ import type { SessionManager } from '../../auth/session-manager.js'
 import type { Session } from '../../auth/session.js'
 import { normalizeSite, resolveAuthOrigin, siteForUrl, type Site } from '../../auth/sites.js'
 import { examples } from '../../cli/help.js'
-import { hostSessions, type ConnectorHost } from '../host.js'
+import { hostDir, hostSessions, type ConnectorHost } from '../host.js'
 import { exitCodeFor } from '../runtime.js'
+import { openLoginStore } from '../store.js'
 import { currentTier, readState, setTier, tierLabel, TierConfigError } from '../tiers.js'
 
 interface LoginOptions {
@@ -107,7 +108,7 @@ async function login(host: ConnectorHost, opts: LoginOptions): Promise<void> {
   await sessions.clearPending()
   await showAuthorization(pending, opts.open)
   console.log('waiting for browser approval')
-  await finish(sessions, pending, await waitForApproval(pending))
+  await finish(host, sessions, pending, await waitForApproval(pending))
 }
 
 async function waitForPending(host: ConnectorHost, timeoutText: string): Promise<void> {
@@ -128,14 +129,13 @@ async function waitForPending(host: ConnectorHost, timeoutText: string): Promise
     ))
   }
 
-  console.log(`verification_code=${pending.verificationCode}`)
-  console.log(`verification_uri=${pending.verificationUri}`)
+  printAuthorization(pending)
   console.log('waiting for browser approval')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), seconds * 1000)
   try {
     const draft = await waitForApproval(pending, { signal: controller.signal })
-    await finish(sessions, pending, draft)
+    await finish(host, sessions, pending, draft)
   } catch (err) {
     if (controller.signal.aborted && Date.now() < pending.expiresAt) {
       throw new BrowserAuthError(tr(
@@ -152,6 +152,7 @@ async function waitForPending(host: ConnectorHost, timeoutText: string): Promise
 }
 
 async function finish(
+  host: ConnectorHost,
   sessions: SessionManager,
   pending: PendingAuthorization,
   draft: Awaited<ReturnType<typeof waitForApproval>>,
@@ -164,6 +165,13 @@ async function finish(
 
   console.log(chalk.green(`✓ ${tr('已登录', 'Logged in')}`))
   printSession(sessions, session)
+  const { folder } = await openLoginStore(host.service, hostDir(host))
+  if (folder) {
+    console.log(tr(
+      `本机没有桌面密钥服务，登录保存在仅本人可读的文件中：${folder}`,
+      `This machine has no desktop keyring. The login is kept in files that only you can read: ${folder}`,
+    ))
+  }
   if (!previousRevoked) {
     console.log(tr(
       '无法确认原应用授权是否已撤销。请在工作台检查并撤销原授权',
@@ -201,17 +209,24 @@ export function parseDuration(value: string): number {
 async function requireCredentialStore(sessions: SessionManager, site: Site): Promise<void> {
   try {
     await sessions.requireStore(site)
-  } catch {
+  } catch (err) {
+    const reason = (err as Error).message
     throw new BrowserAuthError(tr(
-      '系统凭据库不可用，无法保存登录。请检查系统钥匙串（Windows 凭据管理器 / macOS 钥匙串）后重试',
-      'The system credential store is unavailable, so the login cannot be saved. Check Windows Credential Manager or the macOS Keychain, then retry.',
+      `无法保存登录。${reason}。请检查 Windows 凭据管理器、macOS 钥匙串或 Linux 桌面密钥服务后重试`,
+      `The login cannot be saved. ${reason}. Check Windows Credential Manager, the macOS Keychain or the Linux desktop keyring, then retry.`,
     ))
   }
 }
 
-async function showAuthorization(pending: PendingAuthorization, openBrowser: boolean): Promise<void> {
+/** The link also stands alone on a line: the platforms ask for white space on both sides of it. */
+function printAuthorization(pending: PendingAuthorization): void {
   console.log(`verification_code=${pending.verificationCode}`)
   console.log(`verification_uri=${pending.verificationUri}`)
+  console.log(pending.verificationUri)
+}
+
+async function showAuthorization(pending: PendingAuthorization, openBrowser: boolean): Promise<void> {
+  printAuthorization(pending)
   if (!openBrowser) return
   try {
     const { default: open } = await import('open')

@@ -4,12 +4,23 @@ import { AuthUnavailableError, SessionExpiredError, SessionStoreError } from '..
 import { text, tr } from '../auth/locale.js'
 import type { SessionManager } from '../auth/session-manager.js'
 import type { Session } from '../auth/session.js'
+import { siteFromStored, type Site } from '../auth/sites.js'
 import type { CommandContext, Purpose } from '../cli/context.js'
+import { enforceOxrInputLimits } from '../config.js'
 import { AuthenticationError, ConnectionError, InvalidParamError } from '../errors.js'
 import { ConnectorClient } from './client.js'
 import { NotLoggedInError } from './errors.js'
 import { hostSessions, type ConnectorHost } from './host.js'
-import { hostOf, readState, resolveDestination, tierLabel, TierConfigError, type Destination } from './tiers.js'
+import {
+  currentTier,
+  hostOf,
+  oxrLimitHint,
+  readState,
+  resolveDestination,
+  tierLabel,
+  TierConfigError,
+  type Destination,
+} from './tiers.js'
 
 export function timeoutOption(cmd: Command): number | undefined {
   const value = Number(cmd.optsWithGlobals().timeout)
@@ -23,9 +34,20 @@ export function notLoggedIn(sessions: SessionManager): NotLoggedInError {
   ))
 }
 
+/**
+ * The saved login, or undefined when there is none or it has expired. Throws SessionStoreError when there should be
+ * one but the credential store cannot be read: that is not the same as "not logged in", and the user gets the reason.
+ */
+export async function savedSession(sessions: SessionManager): Promise<Session | undefined> {
+  const session = await sessions.load()
+  const site = sessions.state.read().sessions?.[sessions.app.clientId]
+  if (!session && site) await sessions.requireStore(siteFromStored(site) as Site)
+  return session
+}
+
 /** The saved login. Every tier needs it. */
 export async function requireSession(sessions: SessionManager): Promise<Session> {
-  const session = await sessions.load()
+  const session = await savedSession(sessions)
   if (!session) throw notLoggedIn(sessions)
   return session
 }
@@ -86,6 +108,10 @@ export function connectorContext(host: ConnectorHost): CommandContext {
   return {
     command: host.command,
     makeClient: (cmd, purpose) => makeClient(host, cmd, purpose),
+    // All files of a batch, before the first one is sent.
+    async checkFiles(files) {
+      if (currentTier(readState(hostSessions(host))) === 'oxr') await enforceOxrInputLimits(files, oxrLimitHint(host))
+    },
     parseExitCode: exitCodeFor,
     usageExitCode: usageExitCodeFor,
   }

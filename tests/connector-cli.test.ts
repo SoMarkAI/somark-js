@@ -3,7 +3,15 @@ import * as path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dumpSession, type Session } from '../src/auth/session'
 
-const mocks = vi.hoisted(() => ({ home: '', entries: new Map<string, string>(), open: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  home: '',
+  entries: new Map<string, string>(),
+  open: vi.fn(),
+  /** The credential store refuses every call, with this reason. */
+  storeError: '',
+  /** Linux: there is no Secret Service to connect to. */
+  noSecretService: false,
+}))
 
 vi.mock('os', async importOriginal => {
   const actual = await importOriginal<typeof import('os')>()
@@ -13,12 +21,18 @@ vi.mock('open', () => ({ default: mocks.open }))
 vi.mock('@napi-rs/keyring', () => {
   class Entry {
     private id: string
-    constructor(service: string, user: string) {
+    constructor(service: string, user: string, options?: { linux?: { store?: string } }) {
+      if (process.platform === 'linux' && options?.linux?.store !== 'secret-service') throw new Error('kernel keyring: lost on restart')
+      if (mocks.noSecretService) throw new Error('DBus error')
       this.id = `${service}/${user}`
     }
-    getPassword = () => mocks.entries.get(this.id) ?? null
-    setPassword = (value: string) => void mocks.entries.set(this.id, value)
-    deletePassword = () => mocks.entries.delete(this.id)
+    private entries() {
+      if (mocks.storeError) throw new Error(mocks.storeError)
+      return mocks.entries
+    }
+    getPassword = () => this.entries().get(this.id) ?? null
+    setPassword = (value: string) => void this.entries().set(this.id, value)
+    deletePassword = () => this.entries().delete(this.id)
   }
   return { default: { Entry }, Entry }
 })
@@ -31,6 +45,7 @@ const PLATFORMS = [
     clientId: 'somark-doubao-cli',
     service: 'somark-doubao',
     title: 'SoMark Doctor (Doubao)',
+    loggedOutStatus: 0,
     reconnect: '请在豆包中重新连接 SoMark，或运行 somark --doubao login',
     useFlag: '如果是在豆包中使用，请在命令前加上 --doubao，例如：somark --doubao parse',
   },
@@ -40,6 +55,7 @@ const PLATFORMS = [
     clientId: 'somark-workbuddy-cli',
     service: 'somark-workbuddy',
     title: 'SoMark Doctor (WorkBuddy)',
+    loggedOutStatus: 2,
     reconnect: '请在 WorkBuddy 中重新连接 SoMark，或运行 somark --workbuddy login',
     useFlag: '如果是在 WorkBuddy 中使用，请在命令前加上 --workbuddy，例如：somark --workbuddy parse',
   },
@@ -84,7 +100,7 @@ class Exit extends Error {
   }
 }
 
-describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, service, title, reconnect, useFlag }) => {
+describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, service, title, loggedOutStatus, reconnect, useFlag }) => {
   const ENTRY = `${service}/cn:${CLIENT_ID}`
   const PENDING = `${service}/pending:${CLIENT_ID}`
   const other = PLATFORMS.find(platform => platform.mode !== mode)!
@@ -93,7 +109,7 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
   let err: string[]
   let stdout: string[]
   let requests: Array<{ url: string; headers: Record<string, string>; body: unknown }>
-  let answer: (url: string, body: unknown) => Response
+  let answer: (url: string, body: unknown) => Response | Promise<Response>
 
   beforeEach(async () => {
     vi.resetModules()
@@ -101,6 +117,8 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
     mocks.home = fs.mkdtempSync(path.join(os.tmpdir(), 'somark-connector-'))
     mocks.entries.clear()
     mocks.open.mockReset()
+    mocks.storeError = ''
+    mocks.noSecretService = false
     // Stubbed, so that what the mode removes from the environment comes back after each test.
     for (const name of ['SOMARK_AUTH_ORIGIN', 'SOMARK_DEVICE_LABEL', 'SOMARK_API_KEY', 'SOMARK_BASE_URL', 'SOMARK_CLIENT_ID']) {
       vi.stubEnv(name, '')
@@ -213,16 +231,36 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
   })
 
   describe('login and status', () => {
-    it('reports not authorized, as JSON the platform can match, with exit code 0', async () => {
+    it('reports not authorized, as JSON the platform can match, with the exit code the platform asks for', async () => {
       await run('status', '--json')
       expect(lastJson()).toMatchObject({ mode, authorized: false, tier: 'api', site: null })
       expect(out).toHaveLength(1)
       expect(out[0]).not.toMatch(STATUS_MATCH)
       expect(statusMatchJson(out[0], { mode, authorized: 'true' })).toBe(false)
-      expect(process.exitCode).toBeUndefined()
+      expect(process.exitCode).toBe(loggedOutStatus)
       expect(requests).toHaveLength(0)
+
+      process.exitCode = undefined
       await run('auth', 'status', '--json')
       expect(lastJson()).toMatchObject({ mode, authorized: false })
+      expect(process.exitCode).toBe(loggedOutStatus)
+
+      process.exitCode = undefined
+      await run('status')
+      expect(out).toContain('authorized=false')
+      expect(process.exitCode).toBe(loggedOutStatus)
+    })
+
+    it('reports a login with exit code 0, and an expired one as not logged in', async () => {
+      signIn()
+      await run('status', '--json')
+      expect(lastJson()).toMatchObject({ mode, authorized: true })
+      expect(process.exitCode ?? 0).toBe(0)
+
+      signIn(session({ sessionExpiresAt: now() - 1 }))
+      await run('status', '--json')
+      expect(lastJson()).toMatchObject({ mode, authorized: false })
+      expect(process.exitCode).toBe(loggedOutStatus)
     })
 
     it('logs in with its own client id and keeps tokens only in the credential store', async () => {
@@ -237,6 +275,8 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
       })
       expect(mocks.open).toHaveBeenCalledWith('https://somark.cn/authorize?code=ABCD')
       expect(out).toContain('verification_code=ABCD-EFGH')
+      expect(out).toContain('verification_uri=https://somark.cn/authorize?code=ABCD')
+      expect(out).toContain('https://somark.cn/authorize?code=ABCD')
       expect(out.join('\n')).toContain('项目：新项目（prj_9）')
       expect(out.join('\n')).toContain('当前档位：官网档（api）')
       expect([...mocks.entries.keys()]).toEqual([ENTRY])
@@ -315,10 +355,102 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
       expect(lastJson()).toMatchObject({ authorized: false, tier: 'oxr' })
     })
 
+    it('removes the login when the server does not answer the revocation', async () => {
+      signIn()
+      // The real limit without the wait: what matters is that there is one, well under WorkBuddy's 30 seconds.
+      const limits = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort())
+      vi.stubGlobal('fetch', (_url: string, init: RequestInit) =>
+        new Promise((_, reject) => {
+          if (init.signal!.aborted) reject(new DOMException('aborted', 'AbortError'))
+        }))
+      await run('logout')
+      expect(limits.mock.calls[0][0]).toBeLessThanOrEqual(10_000)
+      expect(mocks.entries.size).toBe(0)
+      expect(out.join('\n')).toContain('无法确认服务端是否已撤销授权')
+      expect(process.exitCode ?? 0).toBe(0)
+    })
+
+    it('removes the login while another command keeps it locked', async () => {
+      signIn()
+      const lock = path.join(dir(), `refresh-${service}-cn-${CLIENT_ID}.lock`)
+      const { hostname } = await vi.importActual<typeof import('os')>('os')
+      fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'other' }))
+      const realTimeout = setTimeout
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        let ended: unknown
+        run('logout').catch(error => {
+          ended = error
+        })
+        // Loading the commands takes real time, so the clock moves on in steps until the logout is over.
+        for (let step = 0; !ended && step < 500; step += 1) {
+          await vi.advanceTimersByTimeAsync(1000)
+          await new Promise(resolve => realTimeout(resolve, 5))
+        }
+        expect(ended).toMatchObject({ message: 'exit undefined' })
+      } finally {
+        vi.useRealTimers()
+      }
+      expect(mocks.entries.size).toBe(0)
+      expect(config().sessions).toEqual({})
+      expect(requests).toHaveLength(0)
+    })
+
+    it('reports a login it cannot remove', async () => {
+      signIn()
+      mocks.storeError = 'store is locked'
+      await run('logout')
+      expect(process.exitCode).toBe(1)
+      expect(err.join('\n')).toContain('无法删除系统凭据库中的登录记录')
+      expect(out.join('\n')).not.toContain('已退出')
+    })
+
+    it('says why a login cannot be read, instead of "not logged in"', async () => {
+      signIn()
+      mocks.storeError = 'store is locked'
+      await run('status', '--json')
+      expect(out).toHaveLength(1)
+      expect(lastJson()).toMatchObject({ mode, authorized: false, problem: '系统凭据库不可用: store is locked' })
+      expect(err.join('\n')).toContain('store is locked')
+      expect(process.exitCode).toBe(2)
+
+      for (const words of [['parse', file()], ['usage'], ['use'], ['use', 'oxr'], ['login', '--no-open']]) {
+        err = []
+        await expect(run(...words)).rejects.toThrow('exit 2')
+        expect(err.join('\n')).toContain('store is locked')
+        expect(err.join('\n')).not.toContain('尚未登录')
+      }
+      expect(requests).toHaveLength(0)
+    })
+
+    it('changes nothing when it reports the status', async () => {
+      answerLogin()
+      await run('login', '--no-wait', '--no-open')
+      const expired = JSON.stringify({ ...JSON.parse(mocks.entries.get(PENDING)!), expires_at: 1 })
+      mocks.entries.set(PENDING, expired)
+      mocks.entries.set(ENTRY, 'damaged')
+      writeConfig({ sessions: { [CLIENT_ID]: 'cn' } })
+      await run('status', '--json')
+      expect(lastJson()).toMatchObject({ authorized: false, pending_login: false })
+      expect(mocks.entries.get(PENDING)).toBe(expired)
+      expect(mocks.entries.get(ENTRY)).toBe('damaged')
+    })
+
+    it('ends every usage error with a message and exit code 3', async () => {
+      signIn()
+      for (const words of [['parse', file(), '--formats', 'docx'], ['parse', file(), '--nope'], ['nope'], ['use', 'vip'], ['auth', 'wait', '--timeout', 'x']]) {
+        err = []
+        await expect(run(...words)).rejects.toThrow('exit 3')
+        expect(err.join('\n')).toMatch(/\S/)
+        expect(err.join('\n')).not.toMatch(/\n\s+at /)
+      }
+      expect(requests).toHaveLength(0)
+    })
+
     it('has no API key option, and its help never mentions one', async () => {
-      await expect(run('--api-key', 'sk-x', 'status')).rejects.toThrow('exit 1')
-      await expect(run('login', '--api-key', 'sk-x')).rejects.toThrow('exit 1')
-      await expect(run('parse', file(), '--api-key', 'sk-x')).rejects.toThrow('exit 1')
+      await expect(run('--api-key', 'sk-x', 'status')).rejects.toThrow('exit 3')
+      await expect(run('login', '--api-key', 'sk-x')).rejects.toThrow('exit 3')
+      await expect(run('parse', file(), '--api-key', 'sk-x')).rejects.toThrow('exit 3')
       expect(requests).toHaveLength(0)
 
       const commands = [[], ['login'], ['status'], ['logout'], ['auth'], ['auth', 'status'], ['auth', 'wait'], ['use'], ['parse'], ['usage'], ['doctor']]
@@ -333,6 +465,113 @@ describe.each(PLATFORMS)('$command', ({ mode, command, clientId: CLIENT_ID, serv
       stdout = []
       await expect(run('--help')).rejects.toThrow('exit 0')
       for (const hidden of ['config', 'pdf', 'preview']) expect(stdout.join('')).not.toMatch(new RegExp(`^\\s+${hidden}\\b`, 'm'))
+    })
+  })
+
+  describe('on Linux', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const loginFile = (): string => path.join(dir(), 'credentials', `cn-${CLIENT_ID}.json`)
+    beforeEach(() => void Object.defineProperty(process, 'platform', { ...platform, value: 'linux' }))
+    afterEach(() => void Object.defineProperty(process, 'platform', platform))
+
+    it('uses the desktop keyring when there is one', async () => {
+      answerLogin()
+      await run('login', '--no-open')
+      expect(mocks.entries.get(ENTRY)).toContain('access-9')
+      expect(fs.existsSync(path.dirname(loginFile()))).toBe(false)
+      expect(out.join('\n')).not.toContain('桌面密钥服务')
+    })
+
+    it('without one, keeps the login in a file only this user can read, and removes it on logout', async () => {
+      mocks.noSecretService = true
+      answerLogin()
+      await run('login', '--no-wait', '--no-open')
+      await run('auth', 'wait')
+      expect(out.join('\n')).toContain(`登录保存在仅本人可读的文件中：${path.dirname(loginFile())}`)
+      expect(mocks.entries.size).toBe(0)
+      expect(fs.readdirSync(path.dirname(loginFile()))).toEqual([path.basename(loginFile())])
+      // Windows has no such modes; the real check runs where the file is used.
+      if (platform.value !== 'win32') {
+        expect(fs.statSync(loginFile()).mode & 0o777).toBe(0o600)
+        expect(fs.statSync(path.dirname(loginFile())).mode & 0o777).toBe(0o700)
+      }
+      await run('status', '--json')
+      expect(lastJson()).toMatchObject({ authorized: true })
+      expect([...out, ...err].join('\n')).not.toMatch(/access-9|refresh-9|secret-device-code/)
+
+      await run('logout')
+      expect(requests.at(-1)!.url).toBe('https://somark.cn/api/v2/integration_auth/revoke')
+      expect(fs.readdirSync(path.dirname(loginFile()))).toEqual([])
+    })
+
+    it('still finds that login after a keyring is installed, and moves it there when it is renewed', async () => {
+      mocks.noSecretService = true
+      answerLogin()
+      await run('login', '--no-open')
+      mocks.noSecretService = false
+      const saved = JSON.parse(fs.readFileSync(loginFile(), 'utf-8'))
+      fs.writeFileSync(loginFile(), JSON.stringify({ ...saved, access_expires_at: 0 }))
+      answer = url => url.endsWith('/refresh')
+        ? json({ code: 0, data: { access_token: 'access-10', refresh_token: 'refresh-10', expires_in: 900 } })
+        : parsed()
+      await run('parse', file())
+      expect(requests.at(-1)!.headers.Authorization).toBe('Bearer access-10')
+      expect(mocks.entries.get(ENTRY)).toContain('refresh-10')
+      expect(fs.existsSync(loginFile())).toBe(false)
+    })
+  })
+
+  describe('a batch', () => {
+    const inputs = (): string[] => ['a.pdf', 'b.pdf', 'c.pdf'].map(name => file(name, name))
+    const results = (): string => {
+      fs.mkdirSync(path.join(mocks.home, 'results'), { recursive: true })
+      return path.join(mocks.home, 'results')
+    }
+    const nameOf = (body: unknown): string => ((body as FormData).get('file') as File).name
+
+    it('keeps the other results when one file fails, and exits with 1', async () => {
+      vi.spyOn(console, 'table').mockImplementation(() => undefined)
+      signIn()
+      answer = (_url, body) => (nameOf(body) === 'b.pdf' ? json({ code: 1137, message: '文件已损坏' }) : parsed())
+      await run('parse', ...inputs(), '--out', results())
+      expect(fs.readdirSync(results())).toEqual(['a.md', 'c.md'])
+      expect(out.join('\n')).toContain('Summary: total=3 success=2 failed=1')
+      expect(err.join('\n')).toMatch(/b\.pdf: 文件已损坏/)
+      expect(process.exitCode).toBe(1)
+    })
+
+    it('keeps the task ids that were submitted', async () => {
+      const table = vi.spyOn(console, 'table').mockImplementation(() => undefined)
+      signIn()
+      answer = (_url, body) =>
+        nameOf(body) === 'b.pdf' ? json({ code: 1108, message: '余额不足' }) : json({ code: 0, data: { task_id: `task-${nameOf(body)}` } })
+      await run('parse', ...inputs(), '--async')
+      expect(table.mock.calls[0][0]).toMatchObject([
+        { status: 'submitted', outputOrTask: 'task-a.pdf' },
+        { status: 'failed', outputOrTask: '', error: '余额不足' },
+        { status: 'submitted', outputOrTask: 'task-c.pdf' },
+      ])
+      expect(process.exitCode).toBe(1)
+    })
+
+    it('stops when the login is no longer valid, and exits with 2', async () => {
+      const table = vi.spyOn(console, 'table').mockImplementation(() => undefined)
+      signIn()
+      answer = (url, body) => {
+        if (url.endsWith('/refresh')) return json({ code: 401, message: '', data: { reason: 'session_revoked' } }, 401)
+        return nameOf(body) === 'a.pdf' ? parsed() : json({ code: 401, data: { reason: 'invalid_token' } }, 401)
+      }
+      await run('parse', ...inputs(), '--out', results())
+      expect(fs.readdirSync(results())).toEqual(['a.md'])
+      expect(table.mock.calls[0][0]).toMatchObject([{ status: 'success' }, { status: 'failed' }, { status: 'skipped' }])
+      expect(out.join('\n')).toContain('Summary: total=3 success=1 failed=1 skipped=1')
+      expect(process.exitCode).toBe(2)
+    })
+
+    it('sends nothing when a file is over the free tier limits', async () => {
+      signIn(session(), 'oxr')
+      await expect(run('parse', file('a.png', 'x'), file('b.docx', 'x'), '--out', results())).rejects.toThrow('exit 1')
+      expect(requests).toHaveLength(0)
     })
   })
 

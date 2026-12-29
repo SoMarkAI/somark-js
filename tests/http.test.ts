@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionExpiredError } from '../src/auth/errors'
 import { HttpClient } from '../src/http'
-import { APIError, AuthenticationError, CredentialRejectedError } from '../src/errors'
+import { APIError, AuthenticationError, CredentialRejectedError, RequestTimeoutError } from '../src/errors'
 
 describe('HttpClient', () => {
   afterEach(() => {
@@ -9,11 +9,7 @@ describe('HttpClient', () => {
   })
 
   it('uses API message when raising service errors', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ code: 1107, message: 'bad key from message' }),
-    }))
+    vi.stubGlobal('fetch', async () => json(200, { code: 1107, message: 'bad key from message' }))
 
     const client = new HttpClient({
       apiKey: 'sk-test',
@@ -105,6 +101,34 @@ describe('HttpClient', () => {
   it('reports the API message for other HTTP errors', async () => {
     const { client } = sessionClient(json(400, { code: 1105, message: '参数错误' }))
     await expect(client.post('/usage')).rejects.toMatchObject({ name: 'APIError', message: '参数错误', code: 1105, statusCode: 400 })
+  })
+
+  /** An answer whose body arrives in parts, with a pause before each; `undefined` means the rest never comes. */
+  function answerInParts(pauseMs: number, parts: Array<string | undefined>): void {
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const queue = [...parts]
+      return new Response(new ReadableStream({
+        start: controller => init.signal!.addEventListener('abort', () => controller.error(new TypeError('terminated'))),
+        async pull(controller) {
+          if (!queue.length) return controller.close()
+          const part = queue.shift()
+          if (part === undefined) return new Promise(() => undefined)
+          await new Promise(resolve => setTimeout(resolve, pauseMs))
+          controller.enqueue(new TextEncoder().encode(part))
+        },
+      }))
+    })
+  }
+  const timed = (timeout: number) => new HttpClient({ apiKey: 'k', baseUrl: 'https://somark.cn/api/v1', timeout, maxRetries: 0 })
+
+  it('times out when an answer stops half way', async () => {
+    answerInParts(0, ['{"code":0,', undefined])
+    await expect(timed(0.2).post('/parse/sync')).rejects.toThrow(RequestTimeoutError)
+  })
+
+  it('lets a long answer finish as long as data keeps coming', async () => {
+    answerInParts(100, ['{"code":0,', '"message":"', '页', '面', '"}'])
+    await expect(timed(0.3).post('/parse/sync')).resolves.toEqual({ code: 0, message: '页面' })
   })
 
   it('treats a redirect or a non-JSON answer as an error', async () => {

@@ -6,7 +6,10 @@
 import * as os from 'os'
 import * as path from 'path'
 import type { AuthApp, Text } from '../auth/app.js'
+import { postJson, type PostJson } from '../auth/request.js'
 import { SessionManager } from '../auth/session-manager.js'
+import { SessionStore } from '../auth/session.js'
+import { openLoginStore, readOnly } from './store.js'
 
 export interface ConnectorHost {
   /** Goes into `status --json` as "mode", so a status line without it did not come from this mode. */
@@ -30,6 +33,11 @@ export interface ConnectorHost {
   /** Settings and bookkeeping, in the home folder. The general CLI uses ~/.somark. */
   dirName: string
   displayName: Text
+  /**
+   * Exit code of `status` when nobody is logged in. The WorkBuddy connector rules ask for a non-zero one; 2 is what
+   * every other command here returns without a login. The Doubao plugin reads only the JSON and keeps 0.
+   */
+  loggedOutStatusCode: 0 | 2
 }
 
 export const DOUBAO: ConnectorHost = {
@@ -43,6 +51,7 @@ export const DOUBAO: ConnectorHost = {
   service: 'somark-doubao',
   dirName: '.somark-doubao',
   displayName: { zh: 'SoMark 文档解析（豆包）', en: 'SoMark Document Parsing (Doubao)' },
+  loggedOutStatusCode: 0,
 }
 
 export const WORKBUDDY: ConnectorHost = {
@@ -56,6 +65,7 @@ export const WORKBUDDY: ConnectorHost = {
   service: 'somark-workbuddy',
   dirName: '.somark-workbuddy',
   displayName: { zh: 'SoMark 文档解析（WorkBuddy）', en: 'SoMark Document Parsing (WorkBuddy)' },
+  loggedOutStatusCode: 2,
 }
 
 export const HOSTS: readonly ConnectorHost[] = [DOUBAO, WORKBUDDY]
@@ -78,6 +88,18 @@ export function hostApp(host: ConnectorHost): AuthApp {
   }
 }
 
-export function hostSessions(host: ConnectorHost): SessionManager {
-  return new SessionManager(hostApp(host), { dir: hostDir(host) })
+/** A logout has to be over within 30 seconds, or WorkBuddy stops it. The server gets part of that to confirm. */
+const REVOKE_TIMEOUT_MS = 8_000
+
+const post: PostJson = (url, body, signal) =>
+  postJson(url, body, url.endsWith('/revoke') ? AbortSignal.timeout(REVOKE_TIMEOUT_MS) : signal)
+
+/** @param opts.readOnly For a command that only looks: expired or damaged records stay where they are. */
+export async function openHostStore(host: ConnectorHost, opts: { readOnly?: boolean } = {}): Promise<SessionStore> {
+  const { backend } = await openLoginStore(host.service, hostDir(host))
+  return new SessionStore(host.service, opts.readOnly ? readOnly(backend) : backend)
+}
+
+export function hostSessions(host: ConnectorHost, opts: { readOnly?: boolean } = {}): SessionManager {
+  return new SessionManager(hostApp(host), { dir: hostDir(host), post, openStore: () => openHostStore(host, opts) })
 }

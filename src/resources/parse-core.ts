@@ -108,7 +108,7 @@ export function parseBatchSettings(itemCount: number): { concurrency: number; wa
 
 export async function runLimited<T>(
   files: string[],
-  worker: (file: string) => Promise<T>,
+  worker: (file: string, index: number) => Promise<T>,
   onResult?: (index: number, result: T) => void,
 ): Promise<BatchRunResult<T>> {
   const { concurrency, warnings } = parseBatchSettings(files.length)
@@ -118,7 +118,7 @@ export async function runLimited<T>(
   async function runWorker(): Promise<void> {
     while (next < files.length) {
       const index = next++
-      const result = await worker(files[index])
+      const result = await worker(files[index], index)
       results[index] = result
       onResult?.(index, result)
     }
@@ -126,6 +126,36 @@ export async function runLimited<T>(
 
   await Promise.all(Array.from({ length: concurrency }, () => runWorker()))
   return { results, warnings, concurrency }
+}
+
+/** What became of one file of a batch. Neither `value` nor `error`: it was not started. */
+export interface Outcome<T> {
+  file: string
+  value?: T
+  error?: Error
+}
+
+/**
+ * Like runLimited, but a file that fails does not cost the others their result. No further file is started after an
+ * error that `stops`: one that every other file would run into as well.
+ */
+export async function runEach<T>(
+  files: string[],
+  worker: (file: string) => Promise<T>,
+  stops: (error: Error) => boolean,
+): Promise<{ outcomes: Outcome<T>[]; warnings: string[] }> {
+  const outcomes: Outcome<T>[] = files.map(file => ({ file }))
+  let stopped = false
+  const { warnings } = await runLimited(files, async (file, index) => {
+    if (stopped) return
+    try {
+      outcomes[index].value = await worker(file)
+    } catch (err) {
+      outcomes[index].error = err as Error
+      stopped ||= stops(err as Error)
+    }
+  })
+  return { outcomes, warnings }
 }
 
 export function attachWarnings<T extends { warnings?: string[] }>(items: T[], warnings: string[]): void {
